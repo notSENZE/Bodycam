@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.8
+
+- Removed branded wording from the F12 category names and used plain descriptions of each function.
+- Removed the duplicate hip camera position controls from section 11.2. The hip-only roll control now lives in section 11 as Body Roll.
+- Rescaled the four camera movement controls in section 12.2: 1 now produces the previous strength at 2; 0 disables each additional effect, and the new maximum is 3.
+- Assigned new setting keys to the rescaled controls so existing values from the old scale cannot load as unexpectedly stronger effects.
+
+### Verification
+
+- Client and server compile against the installed SPT 4.1.6 assemblies without warnings or errors.
+- The new camera movement scale and F12 layout still require live raid verification.
+
 ## 1.2.7
 
 - Replaced the top-right HUD emblem with the supplied SENVEC symbol while keeping its visual height and position.

@@ -304,11 +304,6 @@ internal sealed class BodyCameraController
             velocity,
             deltaTime);
         var positionBeforeActivation = Vector3.Lerp(bodyPosition, basePosition, effectiveAdsBlend);
-        if (_settings.HipAimPositionEnabled.Value)
-        {
-            positionBeforeActivation += (bodyRight * _settings.HipAimSide.Value
-                + Vector3.up * _settings.HipAimUp.Value) * (1f - nativeAdsBlend);
-        }
         var adsOffset = new Vector3(
             _settings.AdsOffsetX.Value,
             _settings.AdsOffsetY.Value,
@@ -320,10 +315,7 @@ internal sealed class BodyCameraController
         var bodyRotation = _followRotation;
         var localRotation = _movementRotation + _inertiaRotation + _shotRotation + _impactRotation;
         localRotation.z += _turnRoll;
-        if (_settings.HipAimPositionEnabled.Value)
-        {
-            localRotation.z += _settings.HipAimRoll.Value * (1f - nativeAdsBlend);
-        }
+        localRotation.z += _settings.BodyRoll.Value * (1f - nativeAdsBlend);
         var bodyCameraRotation = bodyRotation * Quaternion.Euler(localRotation);
         bodyCameraRotation *= _actionFocusRotation;
         var finalRotation = Quaternion.Slerp(baseRotation, bodyCameraRotation, _activationBlend);
@@ -1399,14 +1391,14 @@ internal sealed class BodyCameraController
             targetRotation.z += alternatingStep * Mathf.Lerp(0.16f, 0.34f, runAmount) * gaitStrength;
             if (_settings.DetailedCameraMotionEnabled.Value)
             {
-                targetRotation.x += -verticalStep * 0.22f * _settings.StepNod.Value * movementAmount;
-                targetRotation.z += alternatingStep * 0.35f * _settings.StepRoll.Value * movementAmount;
+                targetRotation.x += -verticalStep * 0.22f * (_settings.StepNod.Value * 2f) * movementAmount;
+                targetRotation.z += alternatingStep * 0.35f * (_settings.StepRoll.Value * 2f) * movementAmount;
             }
         }
         else if (_settings.DetailedCameraMotionEnabled.Value)
         {
             _movementNoiseTime += deltaTime * 0.45f;
-            var idle = _settings.IdleShake.Value;
+            var idle = _settings.IdleShake.Value * 2f;
             targetRotation.x = SignedPerlin(141.1f, _movementNoiseTime) * 0.08f * idle;
             targetRotation.z = SignedPerlin(157.3f, _movementNoiseTime * 0.8f) * 0.09f * idle;
         }
@@ -1452,8 +1444,12 @@ internal sealed class BodyCameraController
         var currentForward = Vector3.ProjectOnPlane(viewRotation * Vector3.forward, Vector3.up);
         var yawChange = Vector3.SignedAngle(previousForward, currentForward, Vector3.up);
         _previousViewRotation = viewRotation;
-        var strength = _settings.DetailedCameraMotionEnabled.Value ? _settings.TurnRoll.Value : 0f;
-        var target = Mathf.Clamp(-yawChange / Mathf.Max(deltaTime, 0.001f) * 0.012f * strength, -3f, 3f);
+        var strength = _settings.DetailedCameraMotionEnabled.Value ? _settings.TurnRoll.Value * 2f : 0f;
+        var maximumTilt = 3f * Mathf.Max(1f, _settings.TurnRoll.Value);
+        var target = Mathf.Clamp(
+            -yawChange / Mathf.Max(deltaTime, 0.001f) * 0.012f * strength,
+            -maximumTilt,
+            maximumTilt);
         _turnRoll = ExpLerp(_turnRoll, target, 8f, deltaTime);
     }
 

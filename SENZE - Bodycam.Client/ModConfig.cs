@@ -27,10 +27,7 @@ internal sealed class ModConfig
     internal ConfigEntry<float> PistolOffsetX { get; }
     internal ConfigEntry<float> PistolOffsetY { get; }
     internal ConfigEntry<float> PistolOffsetZ { get; }
-    internal ConfigEntry<bool> HipAimPositionEnabled { get; }
-    internal ConfigEntry<float> HipAimUp { get; }
-    internal ConfigEntry<float> HipAimSide { get; }
-    internal ConfigEntry<float> HipAimRoll { get; }
+    internal ConfigEntry<float> BodyRoll { get; }
     internal ConfigEntry<bool> LookDownLimitEnabled { get; }
     internal ConfigEntry<float> LookDownLimit { get; }
     internal ConfigEntry<bool> DetailedCameraMotionEnabled { get; }
@@ -114,6 +111,8 @@ internal sealed class ModConfig
             "Moves the camera up or down. Positive = up. Negative = down.");
         CameraForward = BindRange(config, "11 - Bodycam Position", "Body Offset Z", 0.1175305f, -0.15f, 0.25f,
             "Moves the camera forward or backward. Positive = forward. Negative = backward.");
+        BodyRoll = BindRange(config, "11 - Bodycam Position", "Body Roll", 0f, -8f, 8f,
+            "Tilts the bodycam while the weapon is below the sights. 0 keeps the horizon level; ADS is unaffected.");
 
         AdsOffsetX = BindRange(config, "11.5 - ADS Position", "ADS Offset X", 0f, -0.2f, 0.2f,
             "Moves the camera sideways only while aiming. Positive = right. Negative = left. Large values can move the sight away from the screen centre.");
@@ -139,92 +138,79 @@ internal sealed class ModConfig
 
         CameraDeadZoneEnabled = BindSwitch(config, "12.1 - Camera Dead Zone", "00 - Enabled", true,
             "Allows a small amount of head movement before the chest-mounted view starts to turn.",
-            "12.1 - SENZE Mount Slack", "00 - Mount Slack On");
+            "12.1 - Camera Follow", "00 - Dead Zone On");
         CameraDeadZone = BindRange(config, "12.1 - Camera Dead Zone", "01 - Angle", 2f, 0f, 8f,
             "Degrees of head turn the camera can absorb before it catches up. Higher values allow more separation.",
-            "12.1 - SENZE Mount Slack", "01 - Slack Angle");
+            "12.1 - Camera Follow", "01 - Dead Zone Angle");
         LookDownLimitEnabled = BindSwitch(config, "12.1.1 - Look Down Limit", "00 - Enabled", true,
             "Keeps the chest camera from pointing too far toward the floor when looking down.",
-            "12.1.1 - SENZE Downward Frame", "00 - Downward Frame On");
+            "12.1.1 - Look Down Limit", "00 - Look Down Limit On");
         LookDownLimit = BindRange(config, "12.1.1 - Look Down Limit", "01 - Angle", 72f, 45f, 89f,
             "Lowest angle the bodycam may show, measured down from the horizon. Weapon controls are untouched.",
-            "12.1.1 - SENZE Downward Frame", "01 - Lowest View Angle");
+            "12.1.1 - Look Down Limit", "01 - Max Downward Angle");
 
         PistolPositionEnabled = BindSwitch(config, "11.1 - Pistol Position", "Enabled", true,
             "Uses an extra camera trim for sidearms without changing the rifle framing.",
-            "11.1 - SENZE Sidearm Frame", "00 - Sidearm Frame On");
+            "11.1 - Pistol Camera", "00 - Pistol Position On");
         PistolOffsetX = BindRange(config, "11.1 - Pistol Position", "Offset X", 0f, -0.15f, 0.15f,
             "Shifts the sidearm picture left or right. Positive values move the camera right.",
-            "11.1 - SENZE Sidearm Frame", "01 - Sidearm Horizontal");
+            "11.1 - Pistol Camera", "01 - Pistol Offset X");
         PistolOffsetY = BindRange(config, "11.1 - Pistol Position", "Offset Y", 0f, -0.15f, 0.15f,
             "Raises or lowers the sidearm picture. Positive values raise the camera.",
-            "11.1 - SENZE Sidearm Frame", "02 - Sidearm Height");
+            "11.1 - Pistol Camera", "02 - Pistol Offset Y");
         PistolOffsetZ = BindRange(config, "11.1 - Pistol Position", "Offset Z", 0f, -0.15f, 0.15f,
             "Moves the sidearm picture toward or away from the gun. Positive values move forward.",
-            "11.1 - SENZE Sidearm Frame", "03 - Sidearm Depth");
-        HipAimPositionEnabled = BindSwitch(config, "11.2 - Hip Aim", "Enabled", true,
-            "Applies a separate frame while the weapon is held below the sights.",
-            "11.2 - SENZE Unscoped Frame", "00 - Unscoped Frame On");
-        HipAimUp = BindRange(config, "11.2 - Hip Aim", "Up", 0f, -0.1f, 0.1f,
-            "Fine-tunes the camera height outside ADS. Positive values raise the view.",
-            "11.2 - SENZE Unscoped Frame", "01 - Unscoped Height");
-        HipAimSide = BindRange(config, "11.2 - Hip Aim", "Side", 0f, -0.1f, 0.1f,
-            "Fine-tunes the camera side outside ADS. Positive values shift right.",
-            "11.2 - SENZE Unscoped Frame", "02 - Unscoped Side");
-        HipAimRoll = BindRange(config, "11.2 - Hip Aim", "Roll", 0f, -8f, 8f,
-            "Tilts the chest view outside ADS; zero keeps the horizon level.",
-            "11.2 - SENZE Unscoped Frame", "03 - Unscoped Tilt");
-
+            "11.1 - Pistol Camera", "03 - Pistol Offset Z");
         DetailedCameraMotionEnabled = BindSwitch(config, "12.2 - Camera Movement", "Enabled", true,
             "Adds small chest-camera movement tied to steps, standing, and turning.",
-            "12.2 - SENZE Body Stride", "00 - Body Stride On");
-        StepNod = BindRange(config, "12.2 - Camera Movement", "Step Nod", 0.35f, 0f, 2f,
-            "Sets how strongly the view dips and rises with footfalls. Zero removes this extra motion.",
-            "12.2 - SENZE Body Stride", "01 - Stride Pitch");
-        StepRoll = BindRange(config, "12.2 - Camera Movement", "Step Roll", 0.25f, 0f, 2f,
-            "Sets the side-to-side tilt as weight shifts between feet.",
-            "12.2 - SENZE Body Stride", "02 - Alternating Tilt");
-        IdleShake = BindRange(config, "12.2 - Camera Movement", "Idle Shake", 0.18f, 0f, 2f,
-            "Adds slight motion to the chest view while standing still.",
-            "12.2 - SENZE Body Stride", "03 - Standing Drift");
-        TurnRoll = BindRange(config, "12.2 - Camera Movement", "Turn Roll", 0.35f, 0f, 2f,
-            "Banks the camera as the operator changes direction.",
-            "12.2 - SENZE Body Stride", "04 - Turning Bank");
+            "12.2 - Camera Movement", "00 - Movement On");
+        StepNod = BindRange(config, "12.2 - Camera Movement", "Step Pitch", 1f, 0f, 3f,
+            "Camera dip and rise with each step. 1 matches the previous setting of 2; 0 turns this part off.",
+            "12.2 - Camera Movement", "01 - Step Pitch");
+        StepRoll = BindRange(config, "12.2 - Camera Movement", "Alternating Roll", 1f, 0f, 3f,
+            "Side-to-side camera tilt between steps. 1 matches the previous setting of 2; 0 turns this part off.",
+            "12.2 - Camera Movement", "02 - Step Roll");
+        IdleShake = BindRange(config, "12.2 - Camera Movement", "Idle Movement", 1f, 0f, 3f,
+            "Subtle camera movement while standing still. 1 matches the previous setting of 2; 0 turns it off.",
+            "12.2 - Camera Movement", "03 - Idle Movement");
+        TurnRoll = BindRange(config, "12.2 - Camera Movement", "Turning Tilt", 1f, 0f, 3f,
+            "Camera tilt while turning. 1 matches the previous setting of 2; 0 turns this part off.",
+            "12.2 - Camera Movement", "04 - Turning Tilt");
 
         SecondaryShotReactionEnabled = BindSwitch(config, "12.3 - Camera Shot Roll", "Enabled", true,
             "Adds a brief sideways camera twist to the existing shot kick.",
-            "12.3 - SENZE Shot Twist", "00 - Shot Twist On");
+            "12.3 - Shot Camera Tilt", "00 - Shot Tilt On");
         SecondaryShotReaction = BindRange(config, "12.3 - Camera Shot Roll", "Strength", 0.4f, 0f, 2f,
             "Controls only the sideways camera twist. Tarkov's weapon recoil is not changed.",
-            "12.3 - SENZE Shot Twist", "01 - Twist Amount");
+            "12.3 - Shot Camera Tilt", "01 - Shot Tilt Strength");
         CameraImpactsEnabled = BindSwitch(config, "12.3.1 - Camera Impacts", "Enabled", true,
             "Lets confirmed blows and hard landings jolt the chest-mounted view.",
-            "12.3.1 - SENZE Shock Response", "00 - Shock Response On");
+            "12.3.1 - Impact Shake", "00 - Impact Shake On");
         ImpactStrength = BindRange(config, "12.3.1 - Camera Impacts", "Strength", 0.5f, 0f, 2f,
             "Sets how much the picture is knocked around by impacts. Damage and movement are unchanged.",
-            "12.3.1 - SENZE Shock Response", "01 - Shock Amount");
+            "12.3.1 - Impact Shake", "01 - Impact Strength");
 
         WeaponMotionEnabled = BindSwitch(config, "12.4 - Weapon Movement", "Enabled", true,
             "Moves the visible gun and arms together while the scene is rendered.",
-            "12.4 - SENZE Handheld Motion", "00 - Handheld Motion On");
+            "12.4 - Weapon Movement", "00 - Weapon Movement On");
         WeaponMotionStrength = BindRange(config, "12.4 - Weapon Movement", "Idle and Walk Motion", 0.45f, 0f, 2f,
             "Adds gentle gun-and-arm sway while standing or moving; the scene camera does not use this slider.",
-            "12.4 - SENZE Handheld Motion", "01 - Gun and Arm Sway");
+            "12.4 - Weapon Movement", "01 - Gun and Arm Sway");
         HipFireRaise = BindRange(config, "12.4 - Weapon Movement", "Hip Fire Raise", 0.35f, 0f, 2f,
             "Lifts the visible gun briefly after a shot fired below the sights.",
-            "12.4 - SENZE Handheld Motion", "02 - Hipfire Lift");
+            "12.4 - Weapon Movement", "02 - Hipfire Lift");
         MuzzleShove = BindRange(config, "12.4 - Weapon Movement", "Muzzle Shove", 0.4f, 0f, 2f,
             "Draws the gun closer to the bodycam when its muzzle comes close to a surface.",
-            "12.4 - SENZE Handheld Motion", "03 - Near-Wall Pullback");
+            "12.4 - Weapon Movement", "03 - Near-Wall Pullback");
         WeaponActionCameraEnabled = BindSwitch(config, "12.5 - Weapon Actions", "Enabled", true,
             "Lets the bodycam track the actual hand animation during reloads and checks.",
-            "12.5 - SENZE Action Framing", "00 - Action Framing On");
+            "12.5 - Weapon Actions", "00 - Weapon Actions On");
         WeaponActionFollow = BindRange(config, "12.5 - Weapon Actions", "Follow Strength", 0.6f, 0f, 1f,
             "Sets how far the camera follows the working hand and turns toward it during reloads.",
-            "12.5 - SENZE Action Framing", "01 - Hand Follow");
+            "12.5 - Weapon Actions", "01 - Reload Follow");
         MagazineLook = BindRange(config, "12.5 - Weapon Actions", "Magazine Look", 0.4f, 0f, 1f,
             "Sets how clearly the camera turns toward the hand during a magazine check.",
-            "12.5 - SENZE Action Framing", "02 - Magazine Focus");
+            "12.5 - Weapon Actions", "02 - Magazine Check Look");
 
         LowLightModeEnabled = config.Bind(
             "13 - Low-Light Mode",

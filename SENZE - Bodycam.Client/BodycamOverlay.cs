@@ -1190,7 +1190,18 @@ internal sealed class BodycamOverlay
         GUI.color = Color.white;
         if (_senzeLogoTexture != null)
         {
-            GUI.DrawTexture(logoRect, _senzeLogoTexture, ScaleMode.ScaleToFit, true);
+            var visibleHeight = logoSize * 0.832f;
+            var visibleWidth = visibleHeight * (252f / 290f);
+            var visibleRect = new Rect(
+                logoRect.xMax - visibleWidth,
+                logoRect.y + (logoSize - visibleHeight) * 0.5f,
+                visibleWidth,
+                visibleHeight);
+            GUI.DrawTextureWithTexCoords(
+                visibleRect,
+                _senzeLogoTexture,
+                new Rect(0.25f, 0.176f, 0.504f, 0.58f),
+                true);
         }
 
         var textScale = scale * _settings.RecordingTextScale.Value;
@@ -1376,7 +1387,7 @@ internal sealed class BodycamOverlay
         }
         if (_senzeLogoTexture == null)
         {
-            _senzeLogoTexture = LoadEmbeddedTexture("SenzeBodycam.Assets.SenzeBodycamLogo.png");
+            _senzeLogoTexture = LoadEmbeddedTexture("SenzeBodycam.Assets.SenvecTransparent.png");
         }
         if (_disconnectNoiseTexture == null)
         {

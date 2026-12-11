@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.7
+
+- Replaced the top-right HUD emblem with the supplied SENVEC symbol while keeping its visual height and position.
+- Gave the settings added in 1.2.6 original SENZE display names and descriptions in the F12 menu. Saved setting keys stay compatible.
+- Moved the visible shoulder chains with the gun during render-only weapon sway so the arms and gun remain together.
+- Removed the Weapon Inertia setting and its effect.
+- Increased camera follow during reloads and magazine checks using actual hand movement, with a stronger hand-focused turn.
+
+### Verification
+
+- Client and server compile against the installed SPT 4.1.6 assemblies without warnings or errors.
+- Arm alignment, optics, and action camera framing still require a live raid test.
+
 ## 1.2.6
 
 - Added separate pistol and hip-aim camera positions, a camera rotation dead zone, and a downward viewing limit.

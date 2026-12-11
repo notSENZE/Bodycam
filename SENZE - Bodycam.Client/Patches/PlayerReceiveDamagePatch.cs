@@ -1,5 +1,6 @@
 using EFT;
 using HarmonyLib;
+using UnityEngine;
 
 namespace SenzeBodycam.Patches;
 
@@ -12,6 +13,14 @@ internal static class PlayerReceiveDamagePatch
         if (__instance == null || !__instance.IsYourPlayer || damage + absorbed <= 0f)
         {
             return;
+        }
+
+        if ((type & (EDamageType.Bullet | EDamageType.Impact)) == 0 && IsCombatDamage(type))
+        {
+            var force = (type & (EDamageType.Explosion | EDamageType.ThermobaricExplosion)) != 0
+                ? 1.5f
+                : Mathf.Clamp((damage + absorbed) / 55f, 0.3f, 1.5f);
+            PatchContext.BodyCamera?.AddImpact(__instance, force);
         }
 
         if ((type & EDamageType.Bullet) != 0 || !IsCombatDamage(type))

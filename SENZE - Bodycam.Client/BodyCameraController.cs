@@ -54,6 +54,30 @@ internal sealed class BodyCameraController
     private bool _hasInertiaSample;
     private Vector3 _shotRotation;
     private Vector3 _shotRotationVelocity;
+    private Vector3 _impactRotation;
+    private Vector3 _impactRotationVelocity;
+    private float _turnRoll;
+    private Quaternion _previousViewRotation;
+    private bool _hasPreviousViewRotation;
+    private object _currentWeaponOperation;
+    private Vector3 _weaponActionStartPosition;
+    private Vector3 _weaponActionOffset;
+    private Quaternion _magazineLookRotation = Quaternion.identity;
+    private Transform _visualWeaponRoot;
+    private Vector3 _appliedWeaponOffset;
+    private Quaternion _appliedWeaponRotation = Quaternion.identity;
+    private Vector3 _weaponPositionAfterApply;
+    private Quaternion _weaponRotationAfterApply;
+    private BodycamWeaponRenderHook _weaponRenderHook;
+    private Vector3 _visualWeaponOffset;
+    private Vector3 _visualWeaponRotation;
+    private Vector3 _visualWeaponOffsetVelocity;
+    private Vector3 _visualWeaponRotationVelocity;
+    private float _visualWeaponPhase;
+    private float _hipFireLift;
+    private Quaternion _previousWeaponViewRotation;
+    private bool _hasPreviousWeaponViewRotation;
+    private int _lastWeaponMotionFrame = -1;
     private int _lastCameraFrame = -100;
     private Vignette _vignette;
     private bool _vignetteWasActive;
@@ -249,6 +273,8 @@ internal sealed class BodyCameraController
         UpdateMovement(baseRotation, velocity, deltaTime);
         UpdateMotionInertia(baseRotation, velocity, deltaTime);
         UpdateShotKick(deltaTime);
+        UpdateTurnRoll(baseRotation, deltaTime);
+        UpdateWeaponAction(player, basePosition, baseRotation, deltaTime);
 
         var bodyForward = Vector3.ProjectOnPlane(player.Transform.forward, Vector3.up);
         if (bodyForward.sqrMagnitude < 0.001f)
@@ -262,6 +288,13 @@ internal sealed class BodyCameraController
             + bodyRight * (CenteredBodyMountOffsetX - _settings.CameraSideways.Value)
             + Vector3.up * _settings.CameraVertical.Value
             + bodyForward * _settings.CameraForward.Value;
+        var firearm = player.HandsController as Player.FirearmController;
+        if (_settings.PistolPositionEnabled.Value && firearm?.Item?.WeapClass == "pistol")
+        {
+            animatedBodyPosition += bodyRight * _settings.PistolOffsetX.Value
+                + Vector3.up * _settings.PistolOffsetY.Value
+                + bodyForward * _settings.PistolOffsetZ.Value;
+        }
         var bodyPosition = GetStabilizedMountPosition(
             player,
             basePosition,
@@ -269,17 +302,39 @@ internal sealed class BodyCameraController
             velocity,
             deltaTime);
         var positionBeforeActivation = Vector3.Lerp(bodyPosition, basePosition, effectiveAdsBlend);
+        if (_settings.HipAimPositionEnabled.Value)
+        {
+            positionBeforeActivation += (bodyRight * _settings.HipAimSide.Value
+                + Vector3.up * _settings.HipAimUp.Value) * (1f - nativeAdsBlend);
+        }
         var adsOffset = new Vector3(
             _settings.AdsOffsetX.Value,
             _settings.AdsOffsetY.Value,
             _settings.AdsOffsetZ.Value) * nativeAdsBlend;
-        positionBeforeActivation += baseRotation * (_movementPosition + _inertiaPosition + adsOffset);
+        positionBeforeActivation += baseRotation * (_movementPosition + _inertiaPosition + adsOffset)
+            + _weaponActionOffset;
         cameraTransform.position = Vector3.Lerp(basePosition, positionBeforeActivation, _activationBlend);
 
         var bodyRotation = _followRotation;
-        var localRotation = _movementRotation + _inertiaRotation + _shotRotation;
+        var localRotation = _movementRotation + _inertiaRotation + _shotRotation + _impactRotation;
+        localRotation.z += _turnRoll;
+        if (_settings.HipAimPositionEnabled.Value)
+        {
+            localRotation.z += _settings.HipAimRoll.Value * (1f - nativeAdsBlend);
+        }
         var bodyCameraRotation = bodyRotation * Quaternion.Euler(localRotation);
+        bodyCameraRotation *= _magazineLookRotation;
         var finalRotation = Quaternion.Slerp(baseRotation, bodyCameraRotation, _activationBlend);
+        if (_settings.LookDownLimitEnabled.Value && nativeAdsBlend < 0.01f)
+        {
+            var downwardAngle = Mathf.Asin(Mathf.Clamp(-(finalRotation * Vector3.forward).y, -1f, 1f)) * Mathf.Rad2Deg;
+            if (downwardAngle > _settings.LookDownLimit.Value)
+            {
+                finalRotation = Quaternion.AngleAxis(
+                    _settings.LookDownLimit.Value - downwardAngle,
+                    finalRotation * Vector3.right) * finalRotation;
+            }
+        }
         cameraTransform.rotation = finalRotation;
         ApplyFieldOfView();
         UpdateFlashlight();
@@ -302,6 +357,147 @@ internal sealed class BodyCameraController
         _shotRotation += new Vector3(-0.308169f * strength, yaw, 0f);
         _shotRotation.x = Mathf.Clamp(_shotRotation.x, -4f, 0f);
         _shotRotation.y = Mathf.Clamp(_shotRotation.y, -2f, 2f);
+        if (_settings.SecondaryShotReactionEnabled.Value)
+        {
+            _shotRotation.z += Random.Range(-0.45f, 0.45f)
+                * _settings.SecondaryShotReaction.Value;
+            _shotRotation.z = Mathf.Clamp(_shotRotation.z, -3f, 3f);
+        }
+        if (GetNativeAdsBlend(player.ProceduralWeaponAnimation) < 0.2f)
+        {
+            _hipFireLift = Mathf.Min(1f, _hipFireLift + 0.65f);
+        }
+    }
+
+    internal void ApplyWeaponVisualForRender()
+    {
+        var player = _player;
+        if (!IsActiveFor(player) || !_settings.WeaponMotionEnabled.Value)
+        {
+            RestoreWeaponVisual();
+            return;
+        }
+
+        var animation = player.ProceduralWeaponAnimation;
+        var root = animation?.HandsContainer?.WeaponRootAnim;
+        if (root == null || player.HandsController is not Player.FirearmController firearm)
+        {
+            RestoreWeaponVisual();
+            return;
+        }
+
+        var deltaTime = Mathf.Clamp(Time.deltaTime, 0f, 0.05f);
+        if (deltaTime <= 0f)
+        {
+            return;
+        }
+
+        if (_lastWeaponMotionFrame != Time.frameCount)
+        {
+            _lastWeaponMotionFrame = Time.frameCount;
+            var velocity = player.MovementContext.Velocity;
+            var horizontalSpeed = Vector3.ProjectOnPlane(velocity, Vector3.up).magnitude;
+            var walkAmount = Mathf.Clamp01(horizontalSpeed / 4f);
+            var adsAmount = GetNativeAdsBlend(animation);
+            var action = firearm.CurrentOperation;
+            var actionAmount = action is Player.FirearmController.BaseReloadOperation
+                || action is Player.FirearmController.RechamberOperation
+                || action is Player.FirearmController.UtilityOperation ? 0.35f : 1f;
+            var motion = _settings.WeaponMotionStrength.Value * Mathf.Lerp(1f, 0.35f, adsAmount) * actionAmount;
+            _visualWeaponPhase += deltaTime * (1.2f + horizontalSpeed * 1.8f);
+
+            var targetOffset = new Vector3(
+                Mathf.Sin(_visualWeaponPhase) * (0.001f + walkAmount * 0.004f) * motion,
+                Mathf.Cos(_visualWeaponPhase * 2f) * (0.001f + walkAmount * 0.003f) * motion,
+                0f);
+            var targetRotation = new Vector3(
+                Mathf.Sin(_visualWeaponPhase * 2f) * walkAmount * 0.3f * motion,
+                Mathf.Sin(_visualWeaponPhase) * walkAmount * 0.25f * motion,
+                Mathf.Cos(_visualWeaponPhase) * (0.1f + walkAmount * 0.5f) * motion);
+
+            var viewRotation = player.Transform.rotation;
+            if (_hasPreviousWeaponViewRotation)
+            {
+                var turn = Quaternion.Inverse(_previousWeaponViewRotation) * viewRotation;
+                var turnEuler = turn.eulerAngles;
+                var yaw = Mathf.DeltaAngle(0f, turnEuler.y) / deltaTime;
+                var pitch = Mathf.DeltaAngle(0f, turnEuler.x) / deltaTime;
+                var inertia = _settings.WeaponInertia.Value * (1f - adsAmount * 0.5f);
+                targetOffset.x += Mathf.Clamp(-yaw * 0.00006f * inertia, -0.02f, 0.02f);
+                targetOffset.y += Mathf.Clamp(pitch * 0.00005f * inertia, -0.015f, 0.015f);
+                targetRotation.z += Mathf.Clamp(-yaw * 0.012f * inertia, -2f, 2f);
+            }
+            _previousWeaponViewRotation = viewRotation;
+            _hasPreviousWeaponViewRotation = true;
+
+            _hipFireLift = Mathf.MoveTowards(_hipFireLift, 0f, deltaTime * 2.5f);
+            targetOffset.y += _hipFireLift * 0.012f * _settings.HipFireRaise.Value;
+            targetRotation.x -= _hipFireLift * 1.3f * _settings.HipFireRaise.Value;
+
+            var fireport = firearm.CurrentFireport?.Original;
+            if (fireport != null && _settings.MuzzleShove.Value > 0f
+                && Physics.Raycast(fireport.position, fireport.forward, out var hit, 0.65f,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
+                && !hit.transform.IsChildOf(player.Transform.Original))
+            {
+                var proximity = 1f - hit.distance / 0.65f;
+                targetOffset.z -= proximity * 0.04f * _settings.MuzzleShove.Value;
+                targetRotation.x += proximity * 2f * _settings.MuzzleShove.Value;
+            }
+
+            _visualWeaponOffset = Vector3.SmoothDamp(
+                _visualWeaponOffset, targetOffset, ref _visualWeaponOffsetVelocity, 0.1f,
+                Mathf.Infinity, deltaTime);
+            _visualWeaponRotation = Vector3.SmoothDamp(
+                _visualWeaponRotation, targetRotation, ref _visualWeaponRotationVelocity, 0.1f,
+                Mathf.Infinity, deltaTime);
+        }
+        _visualWeaponRoot = root;
+        _appliedWeaponOffset = _visualWeaponOffset;
+        _appliedWeaponRotation = Quaternion.Euler(_visualWeaponRotation);
+        root.localPosition += _appliedWeaponOffset;
+        root.localRotation *= _appliedWeaponRotation;
+        _weaponPositionAfterApply = root.localPosition;
+        _weaponRotationAfterApply = root.localRotation;
+    }
+
+    private void RestoreWeaponVisual()
+    {
+        if (_visualWeaponRoot != null)
+        {
+            if ((_visualWeaponRoot.localPosition - _weaponPositionAfterApply).sqrMagnitude < 0.000001f)
+            {
+                _visualWeaponRoot.localPosition -= _appliedWeaponOffset;
+            }
+            if (Quaternion.Angle(_visualWeaponRoot.localRotation, _weaponRotationAfterApply) < 0.05f)
+            {
+                _visualWeaponRoot.localRotation *= Quaternion.Inverse(_appliedWeaponRotation);
+            }
+        }
+
+        _visualWeaponRoot = null;
+        _appliedWeaponOffset = Vector3.zero;
+        _appliedWeaponRotation = Quaternion.identity;
+    }
+
+    internal void RestoreWeaponVisualAfterRender()
+    {
+        RestoreWeaponVisual();
+    }
+
+    internal void AddImpact(Player player, float force)
+    {
+        if (!IsActiveFor(player) || !_settings.CameraImpactsEnabled.Value)
+        {
+            return;
+        }
+
+        var amount = Mathf.Clamp(force, 0f, 2f) * _settings.ImpactStrength.Value;
+        _impactRotation += new Vector3(
+            Random.Range(-1.2f, 0.3f) * amount,
+            Random.Range(-0.7f, 0.7f) * amount,
+            Random.Range(-1.2f, 1.2f) * amount);
+        _impactRotation = Vector3.ClampMagnitude(_impactRotation, 5f);
     }
 
     internal bool TryGetInteractionRay(Player player, out Ray interactionRay)
@@ -336,6 +532,13 @@ internal sealed class BodyCameraController
 
     internal void Reset()
     {
+        RestoreWeaponVisual();
+        if (_weaponRenderHook != null)
+        {
+            _weaponRenderHook.Controller = null;
+            UnityEngine.Object.Destroy(_weaponRenderHook);
+            _weaponRenderHook = null;
+        }
         RestoreFieldOfView();
         DestroyFlashlight();
         _flashlightEnabled = false;
@@ -371,6 +574,22 @@ internal sealed class BodyCameraController
         _hasInertiaSample = false;
         _shotRotation = Vector3.zero;
         _shotRotationVelocity = Vector3.zero;
+        _impactRotation = Vector3.zero;
+        _impactRotationVelocity = Vector3.zero;
+        _turnRoll = 0f;
+        _previousViewRotation = Quaternion.identity;
+        _hasPreviousViewRotation = false;
+        _currentWeaponOperation = null;
+        _weaponActionOffset = Vector3.zero;
+        _magazineLookRotation = Quaternion.identity;
+        _visualWeaponOffset = Vector3.zero;
+        _visualWeaponRotation = Vector3.zero;
+        _visualWeaponOffsetVelocity = Vector3.zero;
+        _visualWeaponRotationVelocity = Vector3.zero;
+        _visualWeaponPhase = 0f;
+        _hipFireLift = 0f;
+        _hasPreviousWeaponViewRotation = false;
+        _lastWeaponMotionFrame = -1;
         _lastCameraFrame = -100;
     }
 
@@ -921,6 +1140,8 @@ internal sealed class BodyCameraController
         Reset();
         _player = player;
         _camera = camera;
+        _weaponRenderHook = camera.gameObject.AddComponent<BodycamWeaponRenderHook>();
+        _weaponRenderHook.Controller = this;
         _cameraLodBias = camera.GetComponent<CameraLodBiasController>();
         var nativeFov = cameraManager?.Fov ?? 0f;
         _nativeFieldOfView = nativeFov > 1f && nativeFov < 179f ? nativeFov : camera.fieldOfView;
@@ -950,10 +1171,31 @@ internal sealed class BodyCameraController
         _hasInertiaSample = false;
         _shotRotation = Vector3.zero;
         _shotRotationVelocity = Vector3.zero;
+        _impactRotation = Vector3.zero;
+        _impactRotationVelocity = Vector3.zero;
+        _turnRoll = 0f;
+        _previousViewRotation = baseRotation;
+        _hasPreviousViewRotation = false;
+        _currentWeaponOperation = null;
+        _weaponActionOffset = Vector3.zero;
+        _magazineLookRotation = Quaternion.identity;
     }
 
     private void UpdateRotationSpring(Quaternion targetRotation, float deltaTime)
     {
+        if (_settings.CameraDeadZoneEnabled.Value
+            && _hasFollowRotation
+            && GetNativeAdsBlend(_player?.ProceduralWeaponAnimation) < 0.01f)
+        {
+            var deadZone = _settings.CameraDeadZone.Value;
+            if (Quaternion.Angle(_followRotation, targetRotation) <= deadZone)
+            {
+                _followAngularVelocity = Vector3.zero;
+                return;
+            }
+
+            targetRotation = Quaternion.RotateTowards(targetRotation, _followRotation, deadZone);
+        }
         if (!_hasFollowRotation)
         {
             _followRotation = targetRotation;
@@ -1113,6 +1355,18 @@ internal sealed class BodyCameraController
             targetPosition.y += verticalStep * Mathf.Lerp(0.0018f, 0.0034f, runAmount) * gaitStrength;
             targetRotation.x += -verticalStep * Mathf.Lerp(0.12f, 0.24f, runAmount) * gaitStrength;
             targetRotation.z += alternatingStep * Mathf.Lerp(0.16f, 0.34f, runAmount) * gaitStrength;
+            if (_settings.DetailedCameraMotionEnabled.Value)
+            {
+                targetRotation.x += -verticalStep * 0.22f * _settings.StepNod.Value * movementAmount;
+                targetRotation.z += alternatingStep * 0.35f * _settings.StepRoll.Value * movementAmount;
+            }
+        }
+        else if (_settings.DetailedCameraMotionEnabled.Value)
+        {
+            _movementNoiseTime += deltaTime * 0.45f;
+            var idle = _settings.IdleShake.Value;
+            targetRotation.x = SignedPerlin(141.1f, _movementNoiseTime) * 0.08f * idle;
+            targetRotation.z = SignedPerlin(157.3f, _movementNoiseTime * 0.8f) * 0.09f * idle;
         }
 
         var smoothing = 1f - Mathf.Exp(-8.5f * deltaTime);
@@ -1134,6 +1388,92 @@ internal sealed class BodyCameraController
             0.11f,
             Mathf.Infinity,
             deltaTime);
+        _impactRotation = Vector3.SmoothDamp(
+            _impactRotation,
+            Vector3.zero,
+            ref _impactRotationVelocity,
+            0.18f,
+            Mathf.Infinity,
+            deltaTime);
+    }
+
+    private void UpdateTurnRoll(Quaternion viewRotation, float deltaTime)
+    {
+        if (!_hasPreviousViewRotation)
+        {
+            _previousViewRotation = viewRotation;
+            _hasPreviousViewRotation = true;
+            return;
+        }
+
+        var previousForward = Vector3.ProjectOnPlane(_previousViewRotation * Vector3.forward, Vector3.up);
+        var currentForward = Vector3.ProjectOnPlane(viewRotation * Vector3.forward, Vector3.up);
+        var yawChange = Vector3.SignedAngle(previousForward, currentForward, Vector3.up);
+        _previousViewRotation = viewRotation;
+        var strength = _settings.DetailedCameraMotionEnabled.Value ? _settings.TurnRoll.Value : 0f;
+        var target = Mathf.Clamp(-yawChange / Mathf.Max(deltaTime, 0.001f) * 0.012f * strength, -3f, 3f);
+        _turnRoll = ExpLerp(_turnRoll, target, 8f, deltaTime);
+    }
+
+    private void UpdateWeaponAction(Player player, Vector3 cameraPosition, Quaternion viewRotation, float deltaTime)
+    {
+        var firearm = player.HandsController as Player.FirearmController;
+        var operation = firearm?.CurrentOperation;
+        var weaponRoot = player.ProceduralWeaponAnimation?.HandsContainer?.WeaponRootAnim;
+        var isAction = operation is Player.FirearmController.BaseReloadOperation
+            || operation is Player.FirearmController.RechamberOperation
+            || operation is Player.FirearmController.UtilityOperation;
+
+        if (!_settings.WeaponActionCameraEnabled.Value || !isAction || weaponRoot == null)
+        {
+            _currentWeaponOperation = null;
+            _weaponActionOffset = Vector3.Lerp(_weaponActionOffset, Vector3.zero,
+                1f - Mathf.Exp(-8f * deltaTime));
+            _magazineLookRotation = Quaternion.Slerp(_magazineLookRotation, Quaternion.identity,
+                1f - Mathf.Exp(-8f * deltaTime));
+            return;
+        }
+
+        var animationPosition = weaponRoot.localPosition;
+        if (ReferenceEquals(weaponRoot, _visualWeaponRoot))
+        {
+            animationPosition -= _appliedWeaponOffset;
+        }
+
+        if (!ReferenceEquals(_currentWeaponOperation, operation))
+        {
+            _currentWeaponOperation = operation;
+            _weaponActionStartPosition = animationPosition;
+        }
+
+        var animatedDelta = animationPosition - _weaponActionStartPosition;
+        var target = player.Transform.TransformVector(animatedDelta)
+            * _settings.WeaponActionFollow.Value;
+        target = Vector3.ClampMagnitude(target, 0.09f);
+        _weaponActionOffset = Vector3.Lerp(_weaponActionOffset, target,
+            1f - Mathf.Exp(-7f * deltaTime));
+
+        var targetLook = Quaternion.identity;
+        var utility = operation as Player.FirearmController.UtilityOperation;
+        var leftPalm = player.PlayerBones?.LeftPalm;
+        if (utility != null
+            && utility._utilityOperationType == Player.FirearmController.UtilityOperation.EUtilityType.CheckMagazine
+            && leftPalm != null
+            && _settings.MagazineLook.Value > 0f)
+        {
+            var lookDirection = leftPalm.position - cameraPosition;
+            if (lookDirection.sqrMagnitude > 0.01f)
+            {
+                var handRotation = Quaternion.LookRotation(lookDirection, Vector3.up);
+                targetLook = Quaternion.RotateTowards(
+                    Quaternion.identity,
+                    Quaternion.Inverse(viewRotation) * handRotation,
+                    9f * _settings.MagazineLook.Value);
+            }
+        }
+
+        _magazineLookRotation = Quaternion.Slerp(_magazineLookRotation, targetLook,
+            1f - Mathf.Exp(-6f * deltaTime));
     }
 
     private void UpdateMotionInertia(Quaternion baseRotation, Vector3 velocity, float deltaTime)

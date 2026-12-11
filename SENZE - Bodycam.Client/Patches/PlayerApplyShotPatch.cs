@@ -1,6 +1,7 @@
 using EFT;
 using EFT.Ballistics;
 using HarmonyLib;
+using UnityEngine;
 
 namespace SenzeBodycam.Patches;
 
@@ -23,5 +24,6 @@ internal static class PlayerApplyShotPatch
         }
 
         PatchContext.BodycamOverlay?.AddProjectileDamage(damageInfo, shotId);
+        PatchContext.BodyCamera?.AddImpact(__instance, Mathf.Clamp(damageInfo.Damage / 55f, 0.3f, 1.5f));
     }
 }

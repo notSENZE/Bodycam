@@ -20,6 +20,35 @@ internal sealed class ModConfig
     internal ConfigEntry<float> CameraWeight { get; }
     internal ConfigEntry<float> MovementIntensity { get; }
     internal ConfigEntry<float> ShotReaction { get; }
+    internal ConfigEntry<bool> CameraDeadZoneEnabled { get; }
+    internal ConfigEntry<float> CameraDeadZone { get; }
+    internal ConfigEntry<bool> PistolPositionEnabled { get; }
+    internal ConfigEntry<float> PistolOffsetX { get; }
+    internal ConfigEntry<float> PistolOffsetY { get; }
+    internal ConfigEntry<float> PistolOffsetZ { get; }
+    internal ConfigEntry<bool> HipAimPositionEnabled { get; }
+    internal ConfigEntry<float> HipAimUp { get; }
+    internal ConfigEntry<float> HipAimSide { get; }
+    internal ConfigEntry<float> HipAimRoll { get; }
+    internal ConfigEntry<bool> LookDownLimitEnabled { get; }
+    internal ConfigEntry<float> LookDownLimit { get; }
+    internal ConfigEntry<bool> DetailedCameraMotionEnabled { get; }
+    internal ConfigEntry<float> StepNod { get; }
+    internal ConfigEntry<float> StepRoll { get; }
+    internal ConfigEntry<float> IdleShake { get; }
+    internal ConfigEntry<float> TurnRoll { get; }
+    internal ConfigEntry<bool> CameraImpactsEnabled { get; }
+    internal ConfigEntry<float> ImpactStrength { get; }
+    internal ConfigEntry<bool> SecondaryShotReactionEnabled { get; }
+    internal ConfigEntry<float> SecondaryShotReaction { get; }
+    internal ConfigEntry<bool> WeaponMotionEnabled { get; }
+    internal ConfigEntry<float> WeaponMotionStrength { get; }
+    internal ConfigEntry<float> WeaponInertia { get; }
+    internal ConfigEntry<float> HipFireRaise { get; }
+    internal ConfigEntry<float> MuzzleShove { get; }
+    internal ConfigEntry<bool> WeaponActionCameraEnabled { get; }
+    internal ConfigEntry<float> WeaponActionFollow { get; }
+    internal ConfigEntry<float> MagazineLook { get; }
     internal ConfigEntry<bool> LowLightModeEnabled { get; }
     internal ConfigEntry<KeyboardShortcut> ToggleLowLightModeKey { get; }
     internal ConfigEntry<bool> NightVisionEnabled { get; }
@@ -107,6 +136,69 @@ internal sealed class ModConfig
             "Camera movement while walking, running, starting, stopping, and strafing. This also controls the walk and run head bob. 0 = off.");
         ShotReaction = BindRange(config, "12 - Bodycam Motion", "Shot Reaction", 0.71f, 0f, 2f,
             "Camera kick when firing. This does not change weapon recoil. 0 = off.");
+
+        CameraDeadZoneEnabled = config.Bind("12.1 - Camera Dead Zone", "00 - Enabled", true,
+            "Lets small view turns move inside the camera mount before the bodycam follows.");
+        CameraDeadZone = BindRange(config, "12.1 - Camera Dead Zone", "01 - Angle", 2f, 0f, 8f,
+            "Maximum angle in degrees between the player's view and the bodycam before it follows.");
+        LookDownLimitEnabled = config.Bind("12.1.1 - Look Down Limit", "00 - Enabled", true,
+            "Softly limits how far the bodycam points below the horizon. Does not limit weapon aim.");
+        LookDownLimit = BindRange(config, "12.1.1 - Look Down Limit", "01 - Angle", 72f, 45f, 89f,
+            "Maximum downward bodycam angle in degrees.");
+
+        PistolPositionEnabled = config.Bind("11.1 - Pistol Position", "Enabled", true,
+            "Uses a separate bodycam mount offset while holding a pistol.");
+        PistolOffsetX = BindRange(config, "11.1 - Pistol Position", "Offset X", 0f, -0.15f, 0.15f,
+            "Moves the pistol view sideways. Positive = right.");
+        PistolOffsetY = BindRange(config, "11.1 - Pistol Position", "Offset Y", 0f, -0.15f, 0.15f,
+            "Moves the pistol view vertically. Positive = up.");
+        PistolOffsetZ = BindRange(config, "11.1 - Pistol Position", "Offset Z", 0f, -0.15f, 0.15f,
+            "Moves the pistol view forward. Positive = forward.");
+        HipAimPositionEnabled = config.Bind("11.2 - Hip Aim", "Enabled", true,
+            "Adjusts the bodycam view only while aiming from the hip.");
+        HipAimUp = BindRange(config, "11.2 - Hip Aim", "Up", 0f, -0.1f, 0.1f,
+            "Vertical camera offset before ADS. Positive = up.");
+        HipAimSide = BindRange(config, "11.2 - Hip Aim", "Side", 0f, -0.1f, 0.1f,
+            "Sideways camera offset before ADS. Positive = right.");
+        HipAimRoll = BindRange(config, "11.2 - Hip Aim", "Roll", 0f, -8f, 8f,
+            "Camera roll before ADS, in degrees.");
+
+        DetailedCameraMotionEnabled = config.Bind("12.2 - Camera Movement", "Enabled", true,
+            "Adds separate step, idle, and turning motion to the bodycam.");
+        StepNod = BindRange(config, "12.2 - Camera Movement", "Step Nod", 0.35f, 0f, 2f,
+            "Additional vertical nod on each step. 0 = off.");
+        StepRoll = BindRange(config, "12.2 - Camera Movement", "Step Roll", 0.25f, 0f, 2f,
+            "Additional camera roll on alternating steps. 0 = off.");
+        IdleShake = BindRange(config, "12.2 - Camera Movement", "Idle Shake", 0.18f, 0f, 2f,
+            "Subtle movement when standing still. 0 = off.");
+        TurnRoll = BindRange(config, "12.2 - Camera Movement", "Turn Roll", 0.35f, 0f, 2f,
+            "How far the bodycam banks during a turn. 0 = off.");
+
+        SecondaryShotReactionEnabled = config.Bind("12.3 - Camera Shot Roll", "Enabled", true,
+            "Adds a short roll to the existing camera kick. Weapon recoil stays unchanged.");
+        SecondaryShotReaction = BindRange(config, "12.3 - Camera Shot Roll", "Strength", 0.4f, 0f, 2f,
+            "Strength of the short camera roll after each shot.");
+        CameraImpactsEnabled = config.Bind("12.3.1 - Camera Impacts", "Enabled", true,
+            "Jolts the bodycam on confirmed hits, explosion damage, and hard landings.");
+        ImpactStrength = BindRange(config, "12.3.1 - Camera Impacts", "Strength", 0.5f, 0f, 2f,
+            "Strength of camera impact reactions. Does not change damage or player movement.");
+
+        WeaponMotionEnabled = config.Bind("12.4 - Weapon Movement", "Enabled", true,
+            "Adds visual weapon movement after Tarkov completes its weapon animation.");
+        WeaponMotionStrength = BindRange(config, "12.4 - Weapon Movement", "Idle and Walk Motion", 0.45f, 0f, 2f,
+            "Visual weapon movement while idle and walking, including ADS. 0 = off.");
+        WeaponInertia = BindRange(config, "12.4 - Weapon Movement", "Weapon Inertia", 0.4f, 0f, 2f,
+            "Visual weapon lag when starting, stopping, and turning. 0 = off.");
+        HipFireRaise = BindRange(config, "12.4 - Weapon Movement", "Hip Fire Raise", 0.35f, 0f, 2f,
+            "Brief visual weapon lift after firing without ADS. 0 = off.");
+        MuzzleShove = BindRange(config, "12.4 - Weapon Movement", "Muzzle Shove", 0.4f, 0f, 2f,
+            "Pulls the weapon back visually when its muzzle approaches a wall. 0 = off.");
+        WeaponActionCameraEnabled = config.Bind("12.5 - Weapon Actions", "Enabled", true,
+            "Lets the bodycam follow actual hand animation during reloads and weapon checks.");
+        WeaponActionFollow = BindRange(config, "12.5 - Weapon Actions", "Follow Strength", 0.35f, 0f, 1f,
+            "How closely the bodycam follows animated hands during weapon actions. 0 = off.");
+        MagazineLook = BindRange(config, "12.5 - Weapon Actions", "Magazine Look", 0.4f, 0f, 1f,
+            "How far the bodycam turns toward the left hand during a magazine check. 0 = off.");
 
         LowLightModeEnabled = config.Bind(
             "13 - Low-Light Mode",

@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.6
+
+- Added separate pistol and hip-aim camera positions, a camera rotation dead zone, and a downward viewing limit.
+- Added separate controls for step nod, step roll, idle shake, and turn roll.
+- Added a second camera shot response and camera jolts from confirmed damage and hard landings. Weapon recoil and player movement remain unchanged.
+- Added visual weapon idle and walking motion, turn inertia, hip-fire lift, and close-wall muzzle shove. Weapon transforms are adjusted only while the camera renders, so shot calculations use the native transform.
+- Added camera follow based on the actual weapon animation during reloads, rechambering, and checks, plus a subtle look toward the hand during magazine checks.
+- Kept corner and doorway tilt removed, as requested.
+
+### Verification
+
+- Client and server compile against the installed SPT 4.1.6 assemblies without warnings or errors.
+- The new camera and weapon behavior still needs live raid testing, especially ADS alignment, action transitions, and rendering with optics.
+
 ## 1.2.5
 
 Changes since the public 1.2.0 repository state:

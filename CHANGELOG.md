@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.9
+
+- Reduced the fixed near-weapon depth of field so the forward part of the gun stays substantially clearer while standing still.
+- Restored the original Tarkov visor intensity, active state, and material textures when Bodycam is disabled.
+- Restored camera and lens state immediately when Freecam changes the player out of first-person view, even when the normal player-camera update stops.
+- A zero Lens Smear Visibility value no longer forces the native visor effect on.
+
+### Verification
+
+- Client and server compile against the installed SPT 4.1.6 assemblies without warnings or errors.
+- Weapon clarity and lens restoration still require a live raid test with Bodycam on/off and Freecam.
+
 ## 1.2.8
 
 - Removed branded wording from the F12 category names and used plain descriptions of each function.

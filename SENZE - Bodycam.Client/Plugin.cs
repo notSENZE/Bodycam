@@ -10,7 +10,7 @@ public sealed class Plugin : BaseUnityPlugin
 {
     internal const string PluginGuid = "com.senze.bodycam";
     internal const string PluginName = "Senze - Bodycam";
-    internal const string PluginVersion = "1.2.8";
+    internal const string PluginVersion = "1.2.9";
 
     private Harmony _harmony;
     private ModConfig _settings;
@@ -35,6 +35,8 @@ public sealed class Plugin : BaseUnityPlugin
     private void Update()
     {
         _bodyCamera?.UpdateInput();
+        _bodyCamera?.RefreshActiveView();
+        _bodycamOverlay?.RefreshLensState();
     }
 
     private void OnGUI()

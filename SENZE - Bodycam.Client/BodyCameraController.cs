@@ -15,7 +15,6 @@ internal sealed class BodyCameraController
     private const float LowLightNoise = 0.7f;
     private const float NightVisionGain = 2.6f;
     private const float NightVisionNoise = 0.65f;
-    private const float NearWeaponBlurStrength = 0.01323948f;
     private const float CenteredBodyMountOffsetX = 0.1291221f;
     private const float FlashlightIntensity = 0.3f;
     private const float FlashlightRange = 25f;
@@ -143,6 +142,7 @@ internal sealed class BodyCameraController
     {
         return player != null
             && ReferenceEquals(player, _player)
+            && player.PointOfView == EPointOfView.FirstPerson
             && _settings.ModEnabled.Value
             && _settings.BodyCameraEnabled.Value
             && Time.frameCount - _lastCameraFrame <= 2;
@@ -152,6 +152,7 @@ internal sealed class BodyCameraController
         _settings.ModEnabled.Value
         && _settings.BodyCameraEnabled.Value
         && _player != null
+        && _player.PointOfView == EPointOfView.FirstPerson
         && Time.frameCount - _lastCameraFrame <= 2;
 
     internal BodyCameraController(ModConfig settings, ManualLogSource logger)
@@ -202,16 +203,32 @@ internal sealed class BodyCameraController
         }
     }
 
+    internal void RefreshActiveView()
+    {
+        if (_player != null
+            && (!_settings.ModEnabled.Value
+                || !_settings.BodyCameraEnabled.Value
+                || _player.PointOfView != EPointOfView.FirstPerson))
+        {
+            Reset();
+        }
+    }
+
     internal void Apply(PlayerCameraController cameraController)
     {
         var player = cameraController?.Player;
         var camera = cameraController?.Camera;
+        var active = _settings.ModEnabled.Value && _settings.BodyCameraEnabled.Value;
         if (player == null
             || camera == null
             || !player.IsYourPlayer
-            || player.PointOfView != EPointOfView.FirstPerson)
+            || player.PointOfView != EPointOfView.FirstPerson
+            || !active)
         {
-            Reset();
+            if (_player != null)
+            {
+                Reset();
+            }
             return;
         }
 
@@ -220,19 +237,14 @@ internal sealed class BodyCameraController
             BeginTracking(player, camera, cameraController.CameraManager);
         }
         _lastCameraFrame = Time.frameCount;
-        var active = _settings.ModEnabled.Value && _settings.BodyCameraEnabled.Value;
         var nativeFov = cameraController.CameraManager?.Fov ?? 0f;
         if (nativeFov > 1f && nativeFov < 179f)
         {
             _nativeFieldOfView = nativeFov;
         }
-        if (!active || !_settings.WideFieldOfViewEnabled.Value)
+        if (!_settings.WideFieldOfViewEnabled.Value)
         {
             RestoreFieldOfView();
-        }
-        if (!active)
-        {
-            DisableFlashlight();
         }
 
         var deltaTime = Mathf.Clamp(Time.deltaTime, 0f, 0.05f);
@@ -244,11 +256,6 @@ internal sealed class BodyCameraController
         var cameraTransform = camera.transform;
         var basePosition = cameraTransform.position;
         var baseRotation = cameraTransform.rotation;
-        if (!active)
-        {
-            PrepareForActivation(baseRotation);
-            return;
-        }
 
         var ribcage = player.PlayerBones?.Ribcage?.Original;
         if (ribcage == null)
@@ -629,6 +636,11 @@ internal sealed class BodyCameraController
 
     internal void ApplyLensDistortion(PostProcessLayer postProcessLayer, Camera camera)
     {
+        if (_player != null && _player.PointOfView != EPointOfView.FirstPerson)
+        {
+            Reset();
+            return;
+        }
         if (postProcessLayer == null
             || !ReferenceEquals(camera, _camera)
             || Time.frameCount - _lastCameraFrame > 2)
@@ -735,12 +747,10 @@ internal sealed class BodyCameraController
         }
 
         TrackDepthOfField(depthOfField);
-        var strength = NearWeaponBlurStrength;
         var aiming = _player?.ProceduralWeaponAnimation?.IsAiming == true;
         if (!_settings.ModEnabled.Value
             || !_settings.BodyCameraEnabled.Value
-            || aiming
-            || strength <= 0.001f)
+            || aiming)
         {
             RestoreDepthOfField(false);
             return;
@@ -749,8 +759,8 @@ internal sealed class BodyCameraController
         depthOfField.active = true;
         depthOfField.enabled.value = true;
         depthOfField.focusDistance.value = 8f;
-        depthOfField.aperture.value = Mathf.Lerp(16f, 3.5f, strength);
-        depthOfField.focalLength.value = Mathf.Lerp(18f, 32f, strength);
+        depthOfField.aperture.value = 32f;
+        depthOfField.focalLength.value = 8f;
         depthOfField.kernelSize.value = KernelSize.Small;
     }
 

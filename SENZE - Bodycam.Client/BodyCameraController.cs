@@ -80,6 +80,9 @@ internal sealed class BodyCameraController
     private float _hipFireLift;
     private int _lastWeaponMotionFrame = -1;
     private int _lastCameraFrame = -100;
+    private Ray _interactionRay;
+    private int _interactionRayFrame = -100;
+    private bool _interactionCastPending;
     private Vignette _vignette;
     private bool _vignetteWasActive;
     private bool _vignetteWasEnabled;
@@ -341,6 +344,17 @@ internal sealed class BodyCameraController
         UpdateFlashlight();
         _viewRotationCorrection = finalRotation * Quaternion.Inverse(baseRotation);
         _hasViewRotationCorrection = true;
+
+        var centreRay = camera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+        _interactionRay = new Ray(
+            cameraTransform.position - centreRay.direction * EFTHardSettings.Instance.BEHIND_CAST,
+            centreRay.direction);
+        _interactionRayFrame = Time.frameCount;
+        if (_interactionCastPending)
+        {
+            _interactionCastPending = false;
+            player.InteractionRaycast();
+        }
     }
 
     internal void AddShotKick(Player player)
@@ -545,15 +559,25 @@ internal sealed class BodyCameraController
     internal bool TryGetInteractionRay(Player player, out Ray interactionRay)
     {
         interactionRay = default;
-        if (!IsActiveFor(player) || _camera == null)
+        if (!IsActiveFor(player) || _interactionRayFrame < 0)
         {
             return false;
         }
 
-        var centreRay = _camera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
-        interactionRay = new Ray(
-            _camera.transform.position - centreRay.direction * EFTHardSettings.Instance.BEHIND_CAST,
-            centreRay.direction);
+        interactionRay = _interactionRay;
+        return true;
+    }
+
+    internal bool DeferInteractionCast(Player player)
+    {
+        if (!IsActiveFor(player)
+            || _interactionRayFrame == Time.frameCount
+            || Time.deltaTime <= 0f)
+        {
+            return false;
+        }
+
+        _interactionCastPending = true;
         return true;
     }
 
@@ -632,6 +656,9 @@ internal sealed class BodyCameraController
         _hipFireLift = 0f;
         _lastWeaponMotionFrame = -1;
         _lastCameraFrame = -100;
+        _interactionRay = default;
+        _interactionRayFrame = -100;
+        _interactionCastPending = false;
     }
 
     internal void ApplyLensDistortion(PostProcessLayer postProcessLayer, Camera camera)
@@ -1227,19 +1254,6 @@ internal sealed class BodyCameraController
 
     private void UpdateRotationSpring(Quaternion targetRotation, float deltaTime)
     {
-        if (_settings.CameraDeadZoneEnabled.Value
-            && _hasFollowRotation
-            && GetNativeAdsBlend(_player?.ProceduralWeaponAnimation) < 0.01f)
-        {
-            var deadZone = _settings.CameraDeadZone.Value;
-            if (Quaternion.Angle(_followRotation, targetRotation) <= deadZone)
-            {
-                _followAngularVelocity = Vector3.zero;
-                return;
-            }
-
-            targetRotation = Quaternion.RotateTowards(targetRotation, _followRotation, deadZone);
-        }
         if (!_hasFollowRotation)
         {
             _followRotation = targetRotation;
@@ -1258,6 +1272,10 @@ internal sealed class BodyCameraController
 
         var angularFrequency = Mathf.Lerp(28f, 6.4f, cameraWeight);
         var damping = Mathf.Lerp(1.05f, 0.82f, cameraWeight);
+        var dampingRange = _settings.CameraDampingRange.Value;
+        var softenSmallTurns = _settings.CameraDampingEnabled.Value
+            && dampingRange > 0.001f
+            && GetNativeAdsBlend(_player?.ProceduralWeaponAnimation) < 0.01f;
         var maximumLag = 22f * cameraWeight;
         var remainingTime = deltaTime;
         while (remainingTime > 0f)
@@ -1278,8 +1296,16 @@ internal sealed class BodyCameraController
                 error = errorAxis.normalized * (errorAngle * Mathf.Deg2Rad);
             }
 
+            var currentDamping = damping;
+            if (softenSmallTurns)
+            {
+                var turnAmount = Mathf.Clamp01(Mathf.Abs(errorAngle) / dampingRange);
+                var dampingBlend = Mathf.SmoothStep(0f, 1f, turnAmount);
+                currentDamping = Mathf.Lerp(1.35f, damping, dampingBlend);
+            }
+
             var angularAcceleration = error * (angularFrequency * angularFrequency)
-                - _followAngularVelocity * (2f * damping * angularFrequency);
+                - _followAngularVelocity * (2f * currentDamping * angularFrequency);
             _followAngularVelocity += angularAcceleration * step;
             _followAngularVelocity = Vector3.ClampMagnitude(_followAngularVelocity, 12f);
 

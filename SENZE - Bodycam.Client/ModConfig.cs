@@ -21,8 +21,8 @@ internal sealed class ModConfig
     internal ConfigEntry<float> CameraWeight { get; }
     internal ConfigEntry<float> MovementIntensity { get; }
     internal ConfigEntry<float> ShotReaction { get; }
-    internal ConfigEntry<bool> CameraDeadZoneEnabled { get; }
-    internal ConfigEntry<float> CameraDeadZone { get; }
+    internal ConfigEntry<bool> CameraDampingEnabled { get; }
+    internal ConfigEntry<float> CameraDampingRange { get; }
     internal ConfigEntry<bool> PistolPositionEnabled { get; }
     internal ConfigEntry<float> PistolOffsetX { get; }
     internal ConfigEntry<float> PistolOffsetY { get; }
@@ -136,12 +136,12 @@ internal sealed class ModConfig
         ShotReaction = BindRange(config, "12 - Bodycam Motion", "Shot Reaction", 0.71f, 0f, 2f,
             "Camera kick when firing. This does not change weapon recoil. 0 = off.");
 
-        CameraDeadZoneEnabled = BindSwitch(config, "12.1 - Camera Dead Zone", "00 - Enabled", true,
-            "Allows a small amount of head movement before the chest-mounted view starts to turn.",
-            "12.1 - Camera Follow", "00 - Dead Zone On");
-        CameraDeadZone = BindRange(config, "12.1 - Camera Dead Zone", "01 - Angle", 2f, 0f, 8f,
-            "Degrees of head turn the camera can absorb before it catches up. Higher values allow more separation.",
-            "12.1 - Camera Follow", "01 - Dead Zone Angle");
+        CameraDampingEnabled = BindSwitch(config, "12.1 - Camera Dead Zone", "00 - Enabled", true,
+            "Softens small camera turns without blocking mouse corrections. Uses Camera Weight; no extra damping while aiming.",
+            "12.1 - Camera Damping", "00 - Enabled");
+        CameraDampingRange = BindRange(config, "12.1 - Camera Dead Zone", "01 - Angle", 2f, 0f, 8f,
+            "Angle in degrees over which small turns receive extra damping. Larger values soften a wider range. 0 disables the extra damping.",
+            "12.1 - Camera Damping", "01 - Damping Range");
         LookDownLimitEnabled = BindSwitch(config, "12.1.1 - Look Down Limit", "00 - Enabled", true,
             "Keeps the chest camera from pointing too far toward the floor when looking down.",
             "12.1.1 - Look Down Limit", "00 - Look Down Limit On");

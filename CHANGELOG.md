@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.2.12
+
+- Replaced the hard camera dead zone with smooth damping for small turns. Fine look corrections now move the camera and its centred interaction ray instead of being absorbed by an angular threshold.
+- Kept the actual look rotation as the spring target so the camera can settle onto it without a persistent dead-zone offset.
+- Renamed the F12 controls to Camera Damping and Damping Range, clarified their descriptions, and retained saved configuration values.
+- Removed the temporary interaction-ray and pointer diagnostics and their additional UI assembly references.
+- Retained the final-camera interaction-ray synchronisation introduced in 1.2.10.
+
+### Verification
+
+- The 1.2.11 raid diagnostics showed the interaction ray and visible pointer at the rendered screen centre with Dead Zone enabled and disabled; measured ray-to-view differences stayed below 0.06 degrees.
+- Client and server compile against the installed SPT 4.1.6 assemblies without warnings or errors.
+- The user reported that the new damping and loose-loot targeting appear to work correctly in a live raid.
+
+## 1.2.11
+
+- Added bounded diagnostics for the reported Dead Zone / loose-loot alignment issue. This version does not claim to fix the remaining issue.
+- Captures the ray actually passed into the native interaction query and compares it with the rendered camera and the saved Bodycam ray.
+- Records the screen position of the native interaction pointer where available.
+- Logs two samples after camera activation or a Dead Zone setting change, delayed by one and three seconds. Camera and loot behaviour are unchanged from 1.2.10.
+
+### Verification
+
+- Client and server compile against the installed SPT 4.1.6 assemblies without warnings or errors.
+- Native interaction, query, and pointer method signatures were inspected in the installed game assembly.
+- A live raid reproduction with Dead Zone off and on is required to identify the remaining misalignment.
+
+## 1.2.10
+
+- Synchronised loose-loot interaction checks with the completed Bodycam camera update, regardless of which LateUpdate callback runs first.
+- Kept the interaction ray tied to the final camera position and screen-centre direction instead of reading a temporary native camera pose.
+- Preserved the native interaction distances, loot hitboxes, and camera settings.
+
+### Verification
+
+- Built client and server against the installed SPT 4.1.6 assemblies.
+- Verified the native interaction method and its caller in the installed game assembly.
+- Live raid verification is still required for stationary looting, camera turns, looking down, ADS, Bodycam off, and Freecam.
+
 ## 1.2.9
 
 - Reduced the fixed near-weapon depth of field so the forward part of the gun stays substantially clearer while standing still.

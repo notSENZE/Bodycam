@@ -15,7 +15,7 @@ Extract the release archive into the SPT installation folder. It contains the cl
 
 ## Features
 
-- Body mounted camera with configurable position, camera weight, movement response, and visual shot reaction. The shot reaction does not change weapon recoil.
+- Body mounted camera with configurable position, camera weight, soft damping for small look corrections, movement response, and visual shot reaction. The shot reaction does not change weapon recoil.
 - Adjustable horizontal FOV from 120 to 145 degrees, including while aiming.
 - Barrel shaped lens distortion, edge crop, chromatic aberration, motion blur, vignette, lens smears, sensor noise, and damage marks.
 - Minimal recording HUD with operator name, raid date and time, SENZE logo, and magazine check label.

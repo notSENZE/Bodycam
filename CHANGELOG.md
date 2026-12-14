@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.2.21
+
+- Removed the experimental right-lean weapon pose and its diagnostic logging.
+
+## 1.2.13
+
+- Merged General and Bodycam into one F12 section with a single global Enabled switch. F10 now controls that same switch and can turn the mod back on.
+- Fixed small-turn camera damping at the currently tested 2-degree range and removed its configuration controls.
+- Removed the downward camera-angle limit and its configuration controls entirely.
+- Combined Low-Light, Flashlight and Night Vision under one section, with a module switch and the existing F9/H shortcuts.
+- Grouped sensor noise, permanent lens smears and damage marks under section 14.
+- Separated recording HUD, magazine label and overlay-effect switches; moved the shared HUD scale control to Recording HUD.
+- Added a switch at the top of every visible section, including body position, ADS trim, base camera motion and lens effects.
+- Separated base and detailed camera-motion contributions so disabling one does not cancel the other. Night Vision retains its own mask and noise when general lens or overlay effects are disabled.
+- Preserved existing saved values and fixed flashlight / vision strengths.
+
+### Verification
+
+- Client and server compile against the installed SPT 4.1.6 assemblies without warnings or errors.
+- Loaded the rebuilt client configuration through the installed BepInEx ConfigFile: verified 17 ordered menu sections, a leading module switch in every section, 72 preserved saved values, and no bound entries for the removed controls.
+- Visual behaviour and immediate switching still require a live raid test.
+
 ## 1.2.12
 
 - Replaced the hard camera dead zone with smooth damping for small turns. Fine look corrections now move the camera and its centred interaction ray instead of being absorbed by an angular threshold.

@@ -16,6 +16,7 @@ internal sealed class BodyCameraController
     private const float NightVisionGain = 2.6f;
     private const float NightVisionNoise = 0.65f;
     private const float CenteredBodyMountOffsetX = 0.1291221f;
+    private const float SmallTurnDampingRange = 2f;
     private const float FlashlightIntensity = 0.3f;
     private const float FlashlightRange = 25f;
     private const float FlashlightBeamAngle = 75f;
@@ -42,8 +43,11 @@ internal sealed class BodyCameraController
     private float _gaitPhase;
     private Vector3 _movementPosition;
     private Vector3 _movementRotation;
+    private Vector3 _detailedMovementRotation;
     private Vector3 _stabilizedMountOffset;
     private bool _hasStabilizedMountPosition;
+    private bool _bodyPositionWasEnabled;
+    private bool _pistolPositionWasEnabled;
     private Vector3 _inertiaPosition;
     private Vector3 _inertiaPositionVelocity;
     private Vector3 _inertiaRotation;
@@ -141,19 +145,21 @@ internal sealed class BodyCameraController
 
     internal Camera OverlayCamera => _camera;
 
+    private bool NightVisionActive => _settings.SupportToolsEnabled.Value && _settings.NightVisionEnabled.Value;
+
+    private bool LowLightActive => _settings.SupportToolsEnabled.Value && _settings.LowLightModeEnabled.Value;
+
     internal bool IsActiveFor(Player player)
     {
         return player != null
             && ReferenceEquals(player, _player)
             && player.PointOfView == EPointOfView.FirstPerson
             && _settings.ModEnabled.Value
-            && _settings.BodyCameraEnabled.Value
             && Time.frameCount - _lastCameraFrame <= 2;
     }
 
     internal bool ShouldDrawOverlay =>
         _settings.ModEnabled.Value
-        && _settings.BodyCameraEnabled.Value
         && _player != null
         && _player.PointOfView == EPointOfView.FirstPerson
         && Time.frameCount - _lastCameraFrame <= 2;
@@ -166,18 +172,18 @@ internal sealed class BodyCameraController
 
     internal void UpdateInput()
     {
+        if (ShortcutInput.IsDown(_settings.ToggleBodyCameraKey.Value))
+        {
+            _settings.ModEnabled.Value = !_settings.ModEnabled.Value;
+            _logger.LogInfo($"Bodycam {(_settings.ModEnabled.Value ? "enabled" : "disabled")}.");
+        }
+
         if (!_settings.ModEnabled.Value)
         {
             return;
         }
 
-        if (ShortcutInput.IsDown(_settings.ToggleBodyCameraKey.Value))
-        {
-            _settings.BodyCameraEnabled.Value = !_settings.BodyCameraEnabled.Value;
-            _logger.LogInfo($"Bodycam {(_settings.BodyCameraEnabled.Value ? "enabled" : "disabled")}.");
-        }
-
-        if (ShortcutInput.IsDown(_settings.ToggleLowLightModeKey.Value))
+        if (_settings.SupportToolsEnabled.Value && ShortcutInput.IsDown(_settings.ToggleLowLightModeKey.Value))
         {
             if (_settings.NightVisionEnabled.Value)
             {
@@ -199,7 +205,8 @@ internal sealed class BodyCameraController
             }
         }
 
-        if (ShouldDrawOverlay && ShortcutInput.IsDown(_settings.ToggleFlashlightKey.Value))
+        if (ShouldDrawOverlay && _settings.SupportToolsEnabled.Value
+            && ShortcutInput.IsDown(_settings.ToggleFlashlightKey.Value))
         {
             _flashlightEnabled = !_flashlightEnabled;
             _logger.LogInfo($"Bodycam flashlight {(_flashlightEnabled ? "enabled" : "disabled")}.");
@@ -208,9 +215,13 @@ internal sealed class BodyCameraController
 
     internal void RefreshActiveView()
     {
+        if (!_settings.SupportToolsEnabled.Value)
+        {
+            DisableFlashlight();
+        }
+
         if (_player != null
             && (!_settings.ModEnabled.Value
-                || !_settings.BodyCameraEnabled.Value
                 || _player.PointOfView != EPointOfView.FirstPerson))
         {
             Reset();
@@ -221,7 +232,7 @@ internal sealed class BodyCameraController
     {
         var player = cameraController?.Player;
         var camera = cameraController?.Camera;
-        var active = _settings.ModEnabled.Value && _settings.BodyCameraEnabled.Value;
+        var active = _settings.ModEnabled.Value;
         if (player == null
             || camera == null
             || !player.IsYourPlayer
@@ -296,16 +307,27 @@ internal sealed class BodyCameraController
         bodyForward.Normalize();
 
         var bodyRight = Vector3.Cross(Vector3.up, bodyForward).normalized;
-        var animatedBodyPosition = ribcage.position
-            + bodyRight * (CenteredBodyMountOffsetX - _settings.CameraSideways.Value)
-            + Vector3.up * _settings.CameraVertical.Value
-            + bodyForward * _settings.CameraForward.Value;
+        var animatedBodyPosition = basePosition;
+        if (_settings.BodyPositionEnabled.Value)
+        {
+            animatedBodyPosition = ribcage.position
+                + bodyRight * (CenteredBodyMountOffsetX - _settings.CameraSideways.Value)
+                + Vector3.up * _settings.CameraVertical.Value
+                + bodyForward * _settings.CameraForward.Value;
+        }
         var firearm = player.HandsController as Player.FirearmController;
         if (_settings.PistolPositionEnabled.Value && firearm?.Item?.WeapClass == "pistol")
         {
             animatedBodyPosition += bodyRight * _settings.PistolOffsetX.Value
                 + Vector3.up * _settings.PistolOffsetY.Value
                 + bodyForward * _settings.PistolOffsetZ.Value;
+        }
+        if (_bodyPositionWasEnabled != _settings.BodyPositionEnabled.Value
+            || _pistolPositionWasEnabled != _settings.PistolPositionEnabled.Value)
+        {
+            _hasStabilizedMountPosition = false;
+            _bodyPositionWasEnabled = _settings.BodyPositionEnabled.Value;
+            _pistolPositionWasEnabled = _settings.PistolPositionEnabled.Value;
         }
         var bodyPosition = GetStabilizedMountPosition(
             player,
@@ -314,31 +336,53 @@ internal sealed class BodyCameraController
             velocity,
             deltaTime);
         var positionBeforeActivation = Vector3.Lerp(bodyPosition, basePosition, effectiveAdsBlend);
-        var adsOffset = new Vector3(
-            _settings.AdsOffsetX.Value,
-            _settings.AdsOffsetY.Value,
-            _settings.AdsOffsetZ.Value) * nativeAdsBlend;
-        positionBeforeActivation += baseRotation * (_movementPosition + _inertiaPosition + adsOffset)
-            + _weaponActionOffset;
+        var adsOffset = Vector3.zero;
+        if (_settings.AdsPositionEnabled.Value)
+        {
+            adsOffset = new Vector3(
+                _settings.AdsOffsetX.Value,
+                _settings.AdsOffsetY.Value,
+                _settings.AdsOffsetZ.Value) * nativeAdsBlend;
+        }
+        var movementPosition = _settings.CameraMotionEnabled.Value
+            ? _movementPosition + _inertiaPosition : Vector3.zero;
+        positionBeforeActivation += baseRotation * (movementPosition + adsOffset);
+        if (_settings.WeaponActionCameraEnabled.Value)
+        {
+            positionBeforeActivation += _weaponActionOffset;
+        }
         cameraTransform.position = Vector3.Lerp(basePosition, positionBeforeActivation, _activationBlend);
 
         var bodyRotation = _followRotation;
-        var localRotation = _movementRotation + _inertiaRotation + _shotRotation + _impactRotation;
-        localRotation.z += _turnRoll;
-        localRotation.z += _settings.BodyRoll.Value * (1f - nativeAdsBlend);
-        var bodyCameraRotation = bodyRotation * Quaternion.Euler(localRotation);
-        bodyCameraRotation *= _actionFocusRotation;
-        var finalRotation = Quaternion.Slerp(baseRotation, bodyCameraRotation, _activationBlend);
-        if (_settings.LookDownLimitEnabled.Value && nativeAdsBlend < 0.01f)
+        var localRotation = Vector3.zero;
+        if (_settings.CameraMotionEnabled.Value)
         {
-            var downwardAngle = Mathf.Asin(Mathf.Clamp(-(finalRotation * Vector3.forward).y, -1f, 1f)) * Mathf.Rad2Deg;
-            if (downwardAngle > _settings.LookDownLimit.Value)
-            {
-                finalRotation = Quaternion.AngleAxis(
-                    _settings.LookDownLimit.Value - downwardAngle,
-                    finalRotation * Vector3.right) * finalRotation;
-            }
+            localRotation += _movementRotation + _inertiaRotation
+                + new Vector3(_shotRotation.x, _shotRotation.y, 0f);
         }
+        if (_settings.DetailedCameraMotionEnabled.Value)
+        {
+            localRotation += _detailedMovementRotation;
+            localRotation.z += _turnRoll;
+        }
+        if (_settings.SecondaryShotReactionEnabled.Value)
+        {
+            localRotation.z += _shotRotation.z;
+        }
+        if (_settings.CameraImpactsEnabled.Value)
+        {
+            localRotation += _impactRotation;
+        }
+        if (_settings.BodyPositionEnabled.Value)
+        {
+            localRotation.z += _settings.BodyRoll.Value * (1f - nativeAdsBlend);
+        }
+        var bodyCameraRotation = bodyRotation * Quaternion.Euler(localRotation);
+        if (_settings.WeaponActionCameraEnabled.Value)
+        {
+            bodyCameraRotation *= _actionFocusRotation;
+        }
+        var finalRotation = Quaternion.Slerp(baseRotation, bodyCameraRotation, _activationBlend);
         cameraTransform.rotation = finalRotation;
         ApplyFieldOfView();
         UpdateFlashlight();
@@ -361,13 +405,12 @@ internal sealed class BodyCameraController
     {
         if (player == null
             || !ReferenceEquals(player, _player)
-            || !_settings.ModEnabled.Value
-            || !_settings.BodyCameraEnabled.Value)
+            || !_settings.ModEnabled.Value)
         {
             return;
         }
 
-        var strength = _settings.ShotReaction.Value;
+        var strength = _settings.CameraMotionEnabled.Value ? _settings.ShotReaction.Value : 0f;
         var yaw = Random.Range(-0.1971831f, 0.1971831f) * strength;
         _shotRotation += new Vector3(-0.308169f * strength, yaw, 0f);
         _shotRotation.x = Mathf.Clamp(_shotRotation.x, -4f, 0f);
@@ -629,6 +672,7 @@ internal sealed class BodyCameraController
         _gaitPhase = 0f;
         _movementPosition = Vector3.zero;
         _movementRotation = Vector3.zero;
+        _detailedMovementRotation = Vector3.zero;
         _stabilizedMountOffset = Vector3.zero;
         _hasStabilizedMountPosition = false;
         _inertiaPosition = Vector3.zero;
@@ -694,7 +738,7 @@ internal sealed class BodyCameraController
 
         TrackLensDistortion(lensDistortion);
         if (!_settings.ModEnabled.Value
-            || !_settings.BodyCameraEnabled.Value
+            || !_settings.LensEffectsEnabled.Value
             || !_settings.FisheyeEffectEnabled.Value
             || _settings.FisheyeStrength.Value <= 0.001f)
         {
@@ -724,9 +768,10 @@ internal sealed class BodyCameraController
         }
 
         TrackVignette(vignette);
-        var nightVision = _settings.NightVisionEnabled.Value;
-        var strength = Mathf.Clamp(_settings.EdgeVignetteStrength.Value, 0f, 0.45f);
-        if (!_settings.ModEnabled.Value || !_settings.BodyCameraEnabled.Value || (!nightVision && strength <= 0.001f))
+        var nightVision = NightVisionActive;
+        var strength = _settings.LensEffectsEnabled.Value
+            ? Mathf.Clamp(_settings.EdgeVignetteStrength.Value, 0f, 0.45f) : 0f;
+        if (!_settings.ModEnabled.Value || (!nightVision && strength <= 0.001f))
         {
             RestoreVignette(false);
             return;
@@ -753,7 +798,7 @@ internal sealed class BodyCameraController
 
         TrackChromaticAberration(chromaticAberration);
         var strength = _settings.ChromaticAberrationStrength.Value;
-        if (!_settings.ModEnabled.Value || !_settings.BodyCameraEnabled.Value || strength <= 0.001f)
+        if (!_settings.ModEnabled.Value || !_settings.LensEffectsEnabled.Value || strength <= 0.001f)
         {
             RestoreChromaticAberration(false);
             return;
@@ -776,7 +821,7 @@ internal sealed class BodyCameraController
         TrackDepthOfField(depthOfField);
         var aiming = _player?.ProceduralWeaponAnimation?.IsAiming == true;
         if (!_settings.ModEnabled.Value
-            || !_settings.BodyCameraEnabled.Value
+            || !_settings.LensEffectsEnabled.Value
             || aiming)
         {
             RestoreDepthOfField(false);
@@ -801,7 +846,7 @@ internal sealed class BodyCameraController
 
         TrackMotionBlur(motionBlur);
         var strength = Mathf.Clamp01(_settings.MotionBlurStrength.Value);
-        if (!_settings.ModEnabled.Value || !_settings.BodyCameraEnabled.Value || strength <= 0.001f)
+        if (!_settings.ModEnabled.Value || !_settings.LensEffectsEnabled.Value || strength <= 0.001f)
         {
             RestoreMotionBlur(false);
             return;
@@ -822,11 +867,12 @@ internal sealed class BodyCameraController
         }
 
         TrackGrain(grain);
-        var nightVision = _settings.NightVisionEnabled.Value;
+        var nightVision = NightVisionActive;
         var visionNoise = nightVision ? NightVisionNoise
-            : _settings.LowLightModeEnabled.Value ? LowLightNoise : 0f;
-        var intensity = Mathf.Clamp01(_settings.SensorNoiseStrength.Value * 0.55f + visionNoise * 0.7f);
-        if (!_settings.ModEnabled.Value || !_settings.BodyCameraEnabled.Value || intensity <= 0.001f)
+            : LowLightActive ? LowLightNoise : 0f;
+        var sensorNoise = _settings.OverlayEffectsEnabled.Value ? _settings.SensorNoiseStrength.Value * 0.55f : 0f;
+        var intensity = Mathf.Clamp01(sensorNoise + visionNoise * 0.7f);
+        if (!_settings.ModEnabled.Value || intensity <= 0.001f)
         {
             RestoreGrain(false);
             return;
@@ -849,13 +895,12 @@ internal sealed class BodyCameraController
         }
 
         TrackColorGrading(colorGrading);
-        var nightVision = _settings.NightVisionEnabled.Value;
+        var nightVision = NightVisionActive;
         var visionGain = nightVision ? NightVisionGain : GetLowLightGain();
         var lowLightBlend = Mathf.Clamp01(visionGain / 1.5f);
         var gainBlend = Mathf.Clamp01(visionGain / 4f);
         var exposure = visionGain * (nightVision ? 0.18f : 0.1f);
         if (!_settings.ModEnabled.Value
-            || !_settings.BodyCameraEnabled.Value
             || (Mathf.Abs(exposure) <= 0.001f && !nightVision))
         {
             RestoreColorGrading(false);
@@ -875,7 +920,7 @@ internal sealed class BodyCameraController
 
     private float GetLowLightGain()
     {
-        if (!_settings.LowLightModeEnabled.Value || _settings.NightVisionEnabled.Value)
+        if (!LowLightActive || NightVisionActive)
         {
             return 0f;
         }
@@ -1138,7 +1183,7 @@ internal sealed class BodyCameraController
 
     private void UpdateFlashlight()
     {
-        if (!_flashlightEnabled || _camera == null)
+        if (!_settings.SupportToolsEnabled.Value || !_flashlightEnabled || _camera == null)
         {
             DisableFlashlight();
             return;
@@ -1231,6 +1276,7 @@ internal sealed class BodyCameraController
         _gaitPhase = 0f;
         _movementPosition = Vector3.zero;
         _movementRotation = Vector3.zero;
+        _detailedMovementRotation = Vector3.zero;
         _stabilizedMountOffset = Vector3.zero;
         _hasStabilizedMountPosition = false;
         _inertiaPosition = Vector3.zero;
@@ -1262,7 +1308,7 @@ internal sealed class BodyCameraController
             return;
         }
 
-        var cameraWeight = _settings.CameraWeight.Value;
+        var cameraWeight = _settings.CameraMotionEnabled.Value ? _settings.CameraWeight.Value : 0f;
         if (cameraWeight <= 0.001f)
         {
             _followRotation = targetRotation;
@@ -1272,10 +1318,7 @@ internal sealed class BodyCameraController
 
         var angularFrequency = Mathf.Lerp(28f, 6.4f, cameraWeight);
         var damping = Mathf.Lerp(1.05f, 0.82f, cameraWeight);
-        var dampingRange = _settings.CameraDampingRange.Value;
-        var softenSmallTurns = _settings.CameraDampingEnabled.Value
-            && dampingRange > 0.001f
-            && GetNativeAdsBlend(_player?.ProceduralWeaponAnimation) < 0.01f;
+        var softenSmallTurns = GetNativeAdsBlend(_player?.ProceduralWeaponAnimation) < 0.01f;
         var maximumLag = 22f * cameraWeight;
         var remainingTime = deltaTime;
         while (remainingTime > 0f)
@@ -1299,7 +1342,7 @@ internal sealed class BodyCameraController
             var currentDamping = damping;
             if (softenSmallTurns)
             {
-                var turnAmount = Mathf.Clamp01(Mathf.Abs(errorAngle) / dampingRange);
+                var turnAmount = Mathf.Clamp01(Mathf.Abs(errorAngle) / SmallTurnDampingRange);
                 var dampingBlend = Mathf.SmoothStep(0f, 1f, turnAmount);
                 currentDamping = Mathf.Lerp(1.35f, damping, dampingBlend);
             }
@@ -1379,6 +1422,7 @@ internal sealed class BodyCameraController
 
         var targetPosition = Vector3.zero;
         var targetRotation = Vector3.zero;
+        var detailedRotation = Vector3.zero;
         if (speed > 0.15f)
         {
             _movementNoiseTime += deltaTime * (0.85f + speed * 0.42f);
@@ -1427,21 +1471,22 @@ internal sealed class BodyCameraController
             targetRotation.z += alternatingStep * Mathf.Lerp(0.16f, 0.34f, runAmount) * gaitStrength;
             if (_settings.DetailedCameraMotionEnabled.Value)
             {
-                targetRotation.x += -verticalStep * 0.22f * (_settings.StepNod.Value * 2f) * movementAmount;
-                targetRotation.z += alternatingStep * 0.35f * (_settings.StepRoll.Value * 2f) * movementAmount;
+                detailedRotation.x = -verticalStep * 0.22f * (_settings.StepNod.Value * 2f) * movementAmount;
+                detailedRotation.z = alternatingStep * 0.35f * (_settings.StepRoll.Value * 2f) * movementAmount;
             }
         }
         else if (_settings.DetailedCameraMotionEnabled.Value)
         {
             _movementNoiseTime += deltaTime * 0.45f;
             var idle = _settings.IdleShake.Value * 2f;
-            targetRotation.x = SignedPerlin(141.1f, _movementNoiseTime) * 0.08f * idle;
-            targetRotation.z = SignedPerlin(157.3f, _movementNoiseTime * 0.8f) * 0.09f * idle;
+            detailedRotation.x = SignedPerlin(141.1f, _movementNoiseTime) * 0.08f * idle;
+            detailedRotation.z = SignedPerlin(157.3f, _movementNoiseTime * 0.8f) * 0.09f * idle;
         }
 
         var smoothing = 1f - Mathf.Exp(-8.5f * deltaTime);
         _movementPosition = Vector3.Lerp(_movementPosition, targetPosition, smoothing);
         _movementRotation = Vector3.Lerp(_movementRotation, targetRotation, smoothing);
+        _detailedMovementRotation = Vector3.Lerp(_detailedMovementRotation, detailedRotation, smoothing);
     }
 
     private static float SignedPerlin(float seed, float time)
@@ -1465,6 +1510,24 @@ internal sealed class BodyCameraController
             0.18f,
             Mathf.Infinity,
             deltaTime);
+
+        if (!_settings.CameraMotionEnabled.Value)
+        {
+            _shotRotation.x = 0f;
+            _shotRotation.y = 0f;
+            _shotRotationVelocity.x = 0f;
+            _shotRotationVelocity.y = 0f;
+        }
+        if (!_settings.SecondaryShotReactionEnabled.Value)
+        {
+            _shotRotation.z = 0f;
+            _shotRotationVelocity.z = 0f;
+        }
+        if (!_settings.CameraImpactsEnabled.Value)
+        {
+            _impactRotation = Vector3.zero;
+            _impactRotationVelocity = Vector3.zero;
+        }
     }
 
     private void UpdateTurnRoll(Quaternion viewRotation, float deltaTime)

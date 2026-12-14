@@ -101,8 +101,7 @@ internal sealed class BodycamOverlay
     internal bool TriggerElectricalInterference(float intensity, float duration)
     {
         if (!_settings.ModEnabled.Value
-            || !_settings.BodyCameraEnabled.Value
-            || !_settings.OverlayEnabled.Value
+            || !_settings.OverlayEffectsEnabled.Value
             || !_bodyCamera.ShouldDrawOverlay)
         {
             return false;
@@ -122,9 +121,7 @@ internal sealed class BodycamOverlay
     internal void Draw()
     {
         RefreshRaidContext();
-        if (!_settings.OverlayEnabled.Value
-            || !_settings.ModEnabled.Value
-            || !_settings.BodyCameraEnabled.Value
+        if (!_settings.ModEnabled.Value
             || (!_bodyCamera.ShouldDrawOverlay && !_disconnected)
             || Event.current.type != EventType.Repaint)
         {
@@ -146,16 +143,28 @@ internal sealed class BodycamOverlay
 
         if (_disconnected)
         {
-            DrawDisconnectedScreen(scale);
+            if (_settings.RecordingHudEnabled.Value)
+            {
+                DrawDisconnectedScreen(scale);
+            }
         }
         else
         {
-            DrawLensEffects();
-            DrawNativeLensDamage();
-            DrawRealBodycamStamp(scale);
+            if (_settings.OverlayEffectsEnabled.Value)
+            {
+                DrawLensEffects();
+                DrawNativeLensDamage();
+            }
+            if (_settings.RecordingHudEnabled.Value)
+            {
+                DrawRealBodycamStamp(scale);
+            }
 
             DrawMagazineCheckLabel(scale);
-            DrawElectricalInterference();
+            if (_settings.OverlayEffectsEnabled.Value)
+            {
+                DrawElectricalInterference();
+            }
         }
 
         GUI.color = previousColor;
@@ -222,9 +231,7 @@ internal sealed class BodycamOverlay
     internal bool ShouldReplaceMagazineCheckDetails()
     {
         if (!_settings.MagazineCheckLabelEnabled.Value
-            || !_settings.OverlayEnabled.Value
             || !_settings.ModEnabled.Value
-            || !_settings.BodyCameraEnabled.Value
             || !_bodyCamera.ShouldDrawOverlay)
         {
             return false;
@@ -267,8 +274,7 @@ internal sealed class BodycamOverlay
     private bool CanTrackDamageEffects()
     {
         return _settings.ModEnabled.Value
-            && _settings.BodyCameraEnabled.Value
-            && _settings.OverlayEnabled.Value
+            && _settings.OverlayEffectsEnabled.Value
             && _settings.DamageEffectsEnabled.Value
             && _bodyCamera.ShouldDrawOverlay;
     }
@@ -411,7 +417,6 @@ internal sealed class BodycamOverlay
     {
         if (!_settings.FaceCensorEnabled.Value
             || !_settings.ModEnabled.Value
-            || !_settings.BodyCameraEnabled.Value
             || !_bodyCamera.ShouldDrawOverlay
             || !ReferenceEquals(camera, _bodyCamera.OverlayCamera)
             || !Singleton<GameWorld>.Instantiated
@@ -583,7 +588,6 @@ internal sealed class BodycamOverlay
     {
         if (!_settings.FaceCensorEnabled.Value
             || !_settings.ModEnabled.Value
-            || !_settings.BodyCameraEnabled.Value
             || !_bodyCamera.ShouldDrawOverlay
             || !ReferenceEquals(camera, _bodyCamera.OverlayCamera)
             || !IsCensorshipViewActive()
@@ -929,9 +933,9 @@ internal sealed class BodycamOverlay
 
         var shouldAttach = camera != null
             && _settings.ModEnabled.Value
-            && _settings.BodyCameraEnabled.Value
             && _bodyCamera.ShouldDrawOverlay
-            && (_settings.FaceCensorEnabled.Value || _settings.LensSmearStrength.Value > 0.001f);
+            && (_settings.FaceCensorEnabled.Value
+                || (_settings.OverlayEffectsEnabled.Value && _settings.LensSmearStrength.Value > 0.001f));
         if (!shouldAttach)
         {
             if (_faceMosaicCapture != null)
@@ -1022,7 +1026,7 @@ internal sealed class BodycamOverlay
         return _nativeVisorEffect != null
             && ReferenceEquals(_bodyCamera.OverlayCamera, _nativeVisorCamera)
             && _settings.LensSmearStrength.Value > 0.001f
-            && _settings.OverlayEnabled.Value
+            && _settings.OverlayEffectsEnabled.Value
             && IsCameraTrackingActive();
     }
 
@@ -1030,7 +1034,6 @@ internal sealed class BodycamOverlay
     {
         return _bodyCamera.OverlayPlayer?.PointOfView == EPointOfView.FirstPerson
             && _settings.ModEnabled.Value
-            && _settings.BodyCameraEnabled.Value
             && _bodyCamera.ShouldDrawOverlay;
     }
 

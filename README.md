@@ -22,7 +22,7 @@ Extract the release archive into the SPT installation folder. It contains the cl
 - Low Light and Night Vision modes cycled with F9.
 - Weak, wide bodycam flashlight toggled with H.
 - Optional face and eye mosaic.
-- F10 toggles the bodycam. Most visual and camera settings can be changed in the BepInEx F12 menu.
+- F10 controls the single global mod switch. Each F12 section has its own switch; recording HUD, magazine label, lens effects and camera modules can be disabled independently.
 
 ## Notes
 

@@ -15,6 +15,7 @@ This mod is highly customizable, so you can tailor the experience to your prefer
 I recommend using the default settings here. That's because they're designed to provide the best possible experience (in my opinion). 
 For a more immersive experience, I recommend turning off Tarkov's original HUD completely.
 
+# REQUIREMENTS & COMPATIBILITY
 **SPT version:** `~4.1.6`  
 **Dependencies:** none  
 **FIKA compatible:** unknown  

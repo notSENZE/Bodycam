@@ -5,22 +5,21 @@ This means that if you run into an issue that might be related to one of my mods
 If you experience any issues with my mods, please join my [Discord](https://discord.gg/PD5TPQFKpa) for support.
 
 
-# ABOUT BODYCAM
-The idea came from the game of the same name, "Bodycam". 
-This is my version and my take on creating a similar experience for SPT.
-If you have a fast-paced playstyle like one of those Giga-Chad streamers for example, then this mod might not be for you, since it alters or slows down your movement a slightly bit.
-With "Bodycam", you'll need to play a little more tactically/different. 
-
-This mod is highly customizable, so you can tailor the experience to your preferences.
-I recommend using the default settings here. That's because they're designed to provide the best possible experience (in my opinion). 
-For a more immersive experience, I recommend turning off Tarkov's original HUD completely.
-
 # REQUIREMENTS & COMPATIBILITY
 **SPT version:** `~4.1.6`  
 **Dependencies:** none  
 **FIKA compatible:** unknown  
 **Recommendations:** [Fontaine's FOV Fix](https://sp-mod.com/mod/701/fontaines-fov-fix)  
 **Incompatibilities:** None that I know of
+
+
+# ABOUT BODYCAM
+The idea came from the game of the same name, "Bodycam". 
+This is my version and my take on creating a similar experience for SPT.
+
+This mod is highly customizable, so you can tailor the experience to your preferences.
+I recommend using the default settings here. That's because they're designed to provide the best possible experience (in my opinion). 
+For a more immersive experience, I recommend turning off Tarkov's original HUD completely.
 
 
 # FEATURES

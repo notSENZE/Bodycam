@@ -1,23 +1,28 @@
+using System;
 using UnityEngine;
 
 namespace SenzeBodycam;
 
-internal sealed class BodycamWeaponRenderHook : MonoBehaviour
+public sealed class BodycamWeaponRenderHook : MonoBehaviour
 {
-    internal BodyCameraController Controller { get; set; }
+    public BodycamWeaponRenderHook(IntPtr pointer) : base(pointer)
+    {
+    }
+
+
 
     private void OnPreCull()
     {
-        Controller?.ApplyWeaponVisualForRender();
+        PatchContext.BodyCamera?.ApplyWeaponVisualForRender();
     }
 
     private void OnPostRender()
     {
-        Controller?.RestoreWeaponVisualAfterRender();
+        PatchContext.BodyCamera?.RestoreWeaponVisualAfterRender();
     }
 
     private void OnDisable()
     {
-        Controller?.RestoreWeaponVisualAfterRender();
+        PatchContext.BodyCamera?.RestoreWeaponVisualAfterRender();
     }
 }

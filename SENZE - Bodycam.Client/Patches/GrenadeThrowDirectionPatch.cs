@@ -1,13 +1,17 @@
 using EFT;
 using HarmonyLib;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace SenzeBodycam.Patches;
 
-[HarmonyPatch(typeof(Player.BaseGrenadeHandsController), nameof(Player.BaseGrenadeHandsController.ThrowGrenadeInner))]
-internal static class GrenadeThrowDirectionPatch
+
+internal sealed class GrenadeThrowDirectionPatch : ModulePatch
 {
-    [HarmonyPrefix]
+    protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(Player.BaseGrenadeHandsController), nameof(Player.BaseGrenadeHandsController.ThrowGrenadeInner));
+
+    [PatchPrefix]
     private static void Prefix(Player.BaseGrenadeHandsController __instance, ref Vector3 direction)
     {
         var player = __instance?._player;

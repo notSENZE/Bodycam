@@ -4,25 +4,20 @@ using EFT.Animations;
 using EFT.CameraControl;
 using HarmonyLib;
 using UnityEngine;
-using UnityEngine.Rendering.PostProcessing;
-using PostProcessChromaticAberration = UnityEngine.Rendering.PostProcessing.ChromaticAberration;
+
+
 
 namespace SenzeBodycam;
 
 internal sealed class BodyCameraController
 {
-    private const float LowLightGain = 2.49f;
-    private const float LowLightNoise = 0.7f;
-    private const float NightVisionGain = 2.6f;
-    private const float NightVisionNoise = 0.65f;
     private const float CenteredBodyMountOffsetX = 0.1291221f;
     private const float SmallTurnDampingRange = 2f;
     private const float FlashlightIntensity = 0.3f;
     private const float FlashlightRange = 25f;
     private const float FlashlightBeamAngle = 75f;
 
-    private static readonly AccessTools.FieldRef<ProceduralWeaponAnimation, float> AimingWeightRef =
-        AccessTools.FieldRefAccess<ProceduralWeaponAnimation, float>("_aimingWeight");
+
 
     private readonly ModConfig _settings;
     private readonly ManualLogSource _logger;
@@ -44,6 +39,9 @@ internal sealed class BodyCameraController
     private Vector3 _movementPosition;
     private Vector3 _movementRotation;
     private Vector3 _detailedMovementRotation;
+    private bool _reportedDetailedMovement;
+    private bool _reportedShotRoll;
+    private bool _reportedImpact;
     private Vector3 _stabilizedMountOffset;
     private bool _hasStabilizedMountPosition;
     private bool _bodyPositionWasEnabled;
@@ -87,82 +85,29 @@ internal sealed class BodyCameraController
     private Ray _interactionRay;
     private int _interactionRayFrame = -100;
     private bool _interactionCastPending;
-    private Vignette _vignette;
-    private bool _vignetteWasActive;
-    private bool _vignetteWasEnabled;
-    private VignetteMode _vignetteMode;
-    private Color _vignetteColor;
-    private Vector2 _vignetteCenter;
-    private float _vignetteIntensity;
-    private float _vignetteSmoothness;
-    private float _vignetteRoundness;
-    private bool _vignetteRounded;
-    private Texture _vignetteMask;
-    private float _vignetteOpacity;
-    private LensDistortion _lensDistortion;
-    private bool _lensDistortionWasActive;
-    private bool _lensDistortionWasEnabled;
-    private float _lensDistortionIntensity;
-    private float _lensDistortionCenterX;
-    private float _lensDistortionCenterY;
-    private float _lensDistortionIntensityX;
-    private float _lensDistortionIntensityY;
-    private float _lensDistortionScale;
-    private PostProcessChromaticAberration _chromaticAberration;
-    private bool _chromaticAberrationWasActive;
-    private bool _chromaticAberrationWasEnabled;
-    private float _chromaticAberrationIntensity;
-    private bool _chromaticAberrationFastMode;
-    private DepthOfField _depthOfField;
-    private bool _depthOfFieldWasActive;
-    private bool _depthOfFieldWasEnabled;
-    private float _depthOfFieldFocusDistance;
-    private float _depthOfFieldAperture;
-    private float _depthOfFieldFocalLength;
-    private KernelSize _depthOfFieldKernelSize;
-    private MotionBlur _motionBlur;
-    private bool _motionBlurWasActive;
-    private bool _motionBlurWasEnabled;
-    private float _motionBlurShutterAngle;
-    private int _motionBlurSampleCount;
-    private Grain _grain;
-    private bool _grainWasActive;
-    private bool _grainWasEnabled;
-    private bool _grainColored;
-    private float _grainIntensity;
-    private float _grainSize;
-    private float _grainLuminanceContribution;
-    private ColorGrading _colorGrading;
-    private bool _colorGradingWasActive;
-    private bool _colorGradingWasEnabled;
-    private float _colorGradingPostExposure;
-    private float _colorGradingSaturation;
-    private float _colorGradingContrast;
-    private Vector4 _colorGradingGamma;
-    private Color _colorGradingColorFilter;
-
     internal Player OverlayPlayer => _player;
 
     internal Camera OverlayCamera => _camera;
 
-    private bool NightVisionActive => _settings.SupportToolsEnabled.Value && _settings.NightVisionEnabled.Value;
-
-    private bool LowLightActive => _settings.SupportToolsEnabled.Value && _settings.LowLightModeEnabled.Value;
-
     internal bool IsActiveFor(Player player)
     {
         return player != null
-            && ReferenceEquals(player, _player)
-            && player.PointOfView == EPointOfView.FirstPerson
+            && GameObjectIdentity.Same(player, _player)
             && _settings.ModEnabled.Value
-            && Time.frameCount - _lastCameraFrame <= 2;
+            && Time.frameCount - _lastCameraFrame <= 2
+            && HasFirstPersonView(player);
     }
 
     internal bool ShouldDrawOverlay =>
         _settings.ModEnabled.Value
         && _player != null
-        && _player.PointOfView == EPointOfView.FirstPerson
-        && Time.frameCount - _lastCameraFrame <= 2;
+        && Time.frameCount - _lastCameraFrame <= 2
+        && HasFirstPersonView(_player);
+
+    internal static bool HasFirstPersonView(Player player)
+    {
+        return player != null && player.PlayerBody?.PointOfView?.Value == EPointOfView.FirstPerson;
+    }
 
     internal BodyCameraController(ModConfig settings, ManualLogSource logger)
     {
@@ -183,26 +128,10 @@ internal sealed class BodyCameraController
             return;
         }
 
-        if (_settings.SupportToolsEnabled.Value && ShortcutInput.IsDown(_settings.ToggleLowLightModeKey.Value))
+        if (_settings.SupportToolsEnabled.Value && ShortcutInput.IsDown(_settings.ToggleNightVisionKey.Value))
         {
-            if (_settings.NightVisionEnabled.Value)
-            {
-                _settings.NightVisionEnabled.Value = false;
-                _settings.LowLightModeEnabled.Value = false;
-                _logger.LogInfo("Vision mode: Off.");
-            }
-            else if (_settings.LowLightModeEnabled.Value)
-            {
-                _settings.LowLightModeEnabled.Value = false;
-                _settings.NightVisionEnabled.Value = true;
-                _logger.LogInfo("Vision mode: Night Vision.");
-            }
-            else
-            {
-                _settings.LowLightModeEnabled.Value = true;
-                _settings.NightVisionEnabled.Value = false;
-                _logger.LogInfo("Vision mode: Low-Light.");
-            }
+            _settings.NightVisionEnabled.Value = !_settings.NightVisionEnabled.Value;
+            _logger.LogInfo($"Bodycam Night Vision {(_settings.NightVisionEnabled.Value ? "enabled" : "disabled")}.");
         }
 
         if (ShouldDrawOverlay && _settings.SupportToolsEnabled.Value
@@ -222,7 +151,8 @@ internal sealed class BodyCameraController
 
         if (_player != null
             && (!_settings.ModEnabled.Value
-                || _player.PointOfView != EPointOfView.FirstPerson))
+                || Time.frameCount - _lastCameraFrame > 2
+                || !HasFirstPersonView(_player)))
         {
             Reset();
         }
@@ -233,11 +163,12 @@ internal sealed class BodyCameraController
         var player = cameraController?.Player;
         var camera = cameraController?.Camera;
         var active = _settings.ModEnabled.Value;
-        if (player == null
-            || camera == null
-            || !player.IsYourPlayer
-            || player.PointOfView != EPointOfView.FirstPerson
-            || !active)
+        if (player == null || !player.IsYourPlayer)
+        {
+            return;
+        }
+
+        if (camera == null || !HasFirstPersonView(player) || !active)
         {
             if (_player != null)
             {
@@ -246,7 +177,7 @@ internal sealed class BodyCameraController
             return;
         }
 
-        if (!ReferenceEquals(_player, player) || !ReferenceEquals(_camera, camera))
+        if (!GameObjectIdentity.Same(_player, player) || !GameObjectIdentity.Same(_camera, camera))
         {
             BeginTracking(player, camera, cameraController.CameraManager);
         }
@@ -404,7 +335,7 @@ internal sealed class BodyCameraController
     internal void AddShotKick(Player player)
     {
         if (player == null
-            || !ReferenceEquals(player, _player)
+            || !GameObjectIdentity.Same(player, _player)
             || !_settings.ModEnabled.Value)
         {
             return;
@@ -420,6 +351,11 @@ internal sealed class BodyCameraController
             _shotRotation.z += Random.Range(-0.45f, 0.45f)
                 * _settings.SecondaryShotReaction.Value;
             _shotRotation.z = Mathf.Clamp(_shotRotation.z, -3f, 3f);
+            if (!_reportedShotRoll)
+            {
+                _reportedShotRoll = true;
+                _logger.LogInfo($"Bodycam shot roll sample: {_shotRotation.z:F3} degrees.");
+            }
         }
         if (GetNativeAdsBlend(player.ProceduralWeaponAnimation) < 0.2f)
         {
@@ -597,6 +533,11 @@ internal sealed class BodyCameraController
             Random.Range(-0.7f, 0.7f) * amount,
             Random.Range(-1.2f, 1.2f) * amount);
         _impactRotation = Vector3.ClampMagnitude(_impactRotation, 5f);
+        if (!_reportedImpact)
+        {
+            _reportedImpact = true;
+            _logger.LogInfo($"Bodycam impact sample: {_impactRotation.magnitude:F3} degrees.");
+        }
     }
 
     internal bool TryGetInteractionRay(Player player, out Ray interactionRay)
@@ -644,20 +585,12 @@ internal sealed class BodyCameraController
         RestoreWeaponVisual();
         if (_weaponRenderHook != null)
         {
-            _weaponRenderHook.Controller = null;
             UnityEngine.Object.Destroy(_weaponRenderHook);
             _weaponRenderHook = null;
         }
         RestoreFieldOfView();
         DestroyFlashlight();
         _flashlightEnabled = false;
-        RestoreLensDistortion(true);
-        RestoreVignette(true);
-        RestoreChromaticAberration(true);
-        RestoreDepthOfField(true);
-        RestoreMotionBlur(true);
-        RestoreGrain(true);
-        RestoreColorGrading(true);
         _player = null;
         _camera = null;
         _cameraLodBias = null;
@@ -673,6 +606,9 @@ internal sealed class BodyCameraController
         _movementPosition = Vector3.zero;
         _movementRotation = Vector3.zero;
         _detailedMovementRotation = Vector3.zero;
+        _reportedDetailedMovement = false;
+        _reportedShotRoll = false;
+        _reportedImpact = false;
         _stabilizedMountOffset = Vector3.zero;
         _hasStabilizedMountPosition = false;
         _inertiaPosition = Vector3.zero;
@@ -703,482 +639,6 @@ internal sealed class BodyCameraController
         _interactionRay = default;
         _interactionRayFrame = -100;
         _interactionCastPending = false;
-    }
-
-    internal void ApplyLensDistortion(PostProcessLayer postProcessLayer, Camera camera)
-    {
-        if (_player != null && _player.PointOfView != EPointOfView.FirstPerson)
-        {
-            Reset();
-            return;
-        }
-        if (postProcessLayer == null
-            || !ReferenceEquals(camera, _camera)
-            || Time.frameCount - _lastCameraFrame > 2)
-        {
-            return;
-        }
-
-        ApplyLensDistortion(postProcessLayer);
-        ApplyVignette(postProcessLayer);
-        ApplyChromaticAberration(postProcessLayer);
-        ApplyDepthOfField(postProcessLayer);
-        ApplyMotionBlur(postProcessLayer);
-        ApplyGrain(postProcessLayer);
-        ApplyColorGrading(postProcessLayer);
-    }
-
-    private void ApplyLensDistortion(PostProcessLayer postProcessLayer)
-    {
-        var lensDistortion = postProcessLayer.GetSettings<LensDistortion>();
-        if (lensDistortion == null)
-        {
-            return;
-        }
-
-        TrackLensDistortion(lensDistortion);
-        if (!_settings.ModEnabled.Value
-            || !_settings.LensEffectsEnabled.Value
-            || !_settings.FisheyeEffectEnabled.Value
-            || _settings.FisheyeStrength.Value <= 0.001f)
-        {
-            RestoreLensDistortion(false);
-            return;
-        }
-
-        lensDistortion.active = true;
-        lensDistortion.enabled.value = true;
-        lensDistortion.centerX.value = 0f;
-        lensDistortion.centerY.value = 0f;
-        lensDistortion.intensityX.value = 1f;
-        lensDistortion.intensityY.value = 1f;
-        lensDistortion.intensity.value = Mathf.Clamp(
-            _settings.FisheyeStrength.Value * 2f,
-            0f,
-            100f);
-        lensDistortion.scale.value = _settings.FisheyeEdgeCrop.Value;
-    }
-
-    private void ApplyVignette(PostProcessLayer postProcessLayer)
-    {
-        var vignette = postProcessLayer.GetSettings<Vignette>();
-        if (vignette == null)
-        {
-            return;
-        }
-
-        TrackVignette(vignette);
-        var nightVision = NightVisionActive;
-        var strength = _settings.LensEffectsEnabled.Value
-            ? Mathf.Clamp(_settings.EdgeVignetteStrength.Value, 0f, 0.45f) : 0f;
-        if (!_settings.ModEnabled.Value || (!nightVision && strength <= 0.001f))
-        {
-            RestoreVignette(false);
-            return;
-        }
-
-        vignette.active = true;
-        vignette.enabled.value = true;
-        vignette.mode.value = VignetteMode.Classic;
-        vignette.color.value = Color.black;
-        vignette.center.value = new Vector2(0.5f, 0.5f);
-        vignette.intensity.value = nightVision ? 0.82f : Mathf.Min(0.6f, strength * 1.2f);
-        vignette.smoothness.value = nightVision ? 0.55f : 0.14f;
-        vignette.roundness.value = 1f;
-        vignette.rounded.value = true;
-    }
-
-    private void ApplyChromaticAberration(PostProcessLayer postProcessLayer)
-    {
-        var chromaticAberration = postProcessLayer.GetSettings<PostProcessChromaticAberration>();
-        if (chromaticAberration == null)
-        {
-            return;
-        }
-
-        TrackChromaticAberration(chromaticAberration);
-        var strength = _settings.ChromaticAberrationStrength.Value;
-        if (!_settings.ModEnabled.Value || !_settings.LensEffectsEnabled.Value || strength <= 0.001f)
-        {
-            RestoreChromaticAberration(false);
-            return;
-        }
-
-        chromaticAberration.active = true;
-        chromaticAberration.enabled.value = true;
-        chromaticAberration.intensity.value = Mathf.Clamp01(strength);
-        chromaticAberration.fastMode.value = false;
-    }
-
-    private void ApplyDepthOfField(PostProcessLayer postProcessLayer)
-    {
-        var depthOfField = postProcessLayer.GetSettings<DepthOfField>();
-        if (depthOfField == null)
-        {
-            return;
-        }
-
-        TrackDepthOfField(depthOfField);
-        var aiming = _player?.ProceduralWeaponAnimation?.IsAiming == true;
-        if (!_settings.ModEnabled.Value
-            || !_settings.LensEffectsEnabled.Value
-            || aiming)
-        {
-            RestoreDepthOfField(false);
-            return;
-        }
-
-        depthOfField.active = true;
-        depthOfField.enabled.value = true;
-        depthOfField.focusDistance.value = 8f;
-        depthOfField.aperture.value = 32f;
-        depthOfField.focalLength.value = 8f;
-        depthOfField.kernelSize.value = KernelSize.Small;
-    }
-
-    private void ApplyMotionBlur(PostProcessLayer postProcessLayer)
-    {
-        var motionBlur = postProcessLayer.GetSettings<MotionBlur>();
-        if (motionBlur == null)
-        {
-            return;
-        }
-
-        TrackMotionBlur(motionBlur);
-        var strength = Mathf.Clamp01(_settings.MotionBlurStrength.Value);
-        if (!_settings.ModEnabled.Value || !_settings.LensEffectsEnabled.Value || strength <= 0.001f)
-        {
-            RestoreMotionBlur(false);
-            return;
-        }
-
-        motionBlur.active = true;
-        motionBlur.enabled.value = true;
-        motionBlur.shutterAngle.value = Mathf.Lerp(0f, 180f, strength);
-        motionBlur.sampleCount.value = Mathf.RoundToInt(Mathf.Lerp(6f, 14f, strength));
-    }
-
-    private void ApplyGrain(PostProcessLayer postProcessLayer)
-    {
-        var grain = postProcessLayer.GetSettings<Grain>();
-        if (grain == null)
-        {
-            return;
-        }
-
-        TrackGrain(grain);
-        var nightVision = NightVisionActive;
-        var visionNoise = nightVision ? NightVisionNoise
-            : LowLightActive ? LowLightNoise : 0f;
-        var sensorNoise = _settings.OverlayEffectsEnabled.Value ? _settings.SensorNoiseStrength.Value * 0.55f : 0f;
-        var intensity = Mathf.Clamp01(sensorNoise + visionNoise * 0.7f);
-        if (!_settings.ModEnabled.Value || intensity <= 0.001f)
-        {
-            RestoreGrain(false);
-            return;
-        }
-
-        grain.active = true;
-        grain.enabled.value = true;
-        grain.colored.value = false;
-        grain.intensity.value = intensity;
-        grain.size.value = Mathf.Lerp(1.1f, nightVision ? 1.8f : 1.45f, visionNoise);
-        grain.lumContrib.value = Mathf.Lerp(0.65f, 0.3f, visionNoise);
-    }
-
-    private void ApplyColorGrading(PostProcessLayer postProcessLayer)
-    {
-        var colorGrading = postProcessLayer.GetSettings<ColorGrading>();
-        if (colorGrading == null)
-        {
-            return;
-        }
-
-        TrackColorGrading(colorGrading);
-        var nightVision = NightVisionActive;
-        var visionGain = nightVision ? NightVisionGain : GetLowLightGain();
-        var lowLightBlend = Mathf.Clamp01(visionGain / 1.5f);
-        var gainBlend = Mathf.Clamp01(visionGain / 4f);
-        var exposure = visionGain * (nightVision ? 0.18f : 0.1f);
-        if (!_settings.ModEnabled.Value
-            || (Mathf.Abs(exposure) <= 0.001f && !nightVision))
-        {
-            RestoreColorGrading(false);
-            return;
-        }
-
-        colorGrading.active = true;
-        colorGrading.enabled.value = true;
-        colorGrading.postExposure.value = _colorGradingPostExposure + exposure;
-        colorGrading.saturation.value = nightVision ? 0f : _colorGradingSaturation - lowLightBlend * 88f;
-        colorGrading.contrast.value = nightVision ? _colorGradingContrast + 5f : _colorGradingContrast - lowLightBlend * 6f;
-        colorGrading.colorFilter.value = nightVision ? new Color(0.25f, 1f, 0.2f, 1f) : _colorGradingColorFilter;
-        var gamma = _colorGradingGamma;
-        gamma.w += gainBlend * (nightVision ? 0.7f : 0.55f);
-        colorGrading.gamma.value = gamma;
-    }
-
-    private float GetLowLightGain()
-    {
-        if (!LowLightActive || NightVisionActive)
-        {
-            return 0f;
-        }
-
-        return LowLightGain;
-    }
-
-    private void TrackLensDistortion(LensDistortion lensDistortion)
-    {
-        if (ReferenceEquals(_lensDistortion, lensDistortion))
-        {
-            return;
-        }
-
-        RestoreLensDistortion(true);
-        _lensDistortion = lensDistortion;
-        _lensDistortionWasActive = lensDistortion.active;
-        _lensDistortionWasEnabled = lensDistortion.enabled.value;
-        _lensDistortionIntensity = lensDistortion.intensity.value;
-        _lensDistortionCenterX = lensDistortion.centerX.value;
-        _lensDistortionCenterY = lensDistortion.centerY.value;
-        _lensDistortionIntensityX = lensDistortion.intensityX.value;
-        _lensDistortionIntensityY = lensDistortion.intensityY.value;
-        _lensDistortionScale = lensDistortion.scale.value;
-    }
-
-    private void TrackVignette(Vignette vignette)
-    {
-        if (ReferenceEquals(_vignette, vignette))
-        {
-            return;
-        }
-
-        RestoreVignette(true);
-        _vignette = vignette;
-        _vignetteWasActive = vignette.active;
-        _vignetteWasEnabled = vignette.enabled.value;
-        _vignetteMode = vignette.mode.value;
-        _vignetteColor = vignette.color.value;
-        _vignetteCenter = vignette.center.value;
-        _vignetteIntensity = vignette.intensity.value;
-        _vignetteSmoothness = vignette.smoothness.value;
-        _vignetteRoundness = vignette.roundness.value;
-        _vignetteRounded = vignette.rounded.value;
-        _vignetteMask = vignette.mask.value;
-        _vignetteOpacity = vignette.opacity.value;
-    }
-
-    private void RestoreVignette(bool forget)
-    {
-        if (_vignette != null)
-        {
-            _vignette.active = _vignetteWasActive;
-            _vignette.enabled.value = _vignetteWasEnabled;
-            _vignette.mode.value = _vignetteMode;
-            _vignette.color.value = _vignetteColor;
-            _vignette.center.value = _vignetteCenter;
-            _vignette.intensity.value = _vignetteIntensity;
-            _vignette.smoothness.value = _vignetteSmoothness;
-            _vignette.roundness.value = _vignetteRoundness;
-            _vignette.rounded.value = _vignetteRounded;
-            _vignette.mask.value = _vignetteMask;
-            _vignette.opacity.value = _vignetteOpacity;
-        }
-
-        if (forget)
-        {
-            _vignette = null;
-        }
-    }
-
-    private void RestoreLensDistortion(bool forget)
-    {
-        if (_lensDistortion != null)
-        {
-            _lensDistortion.active = _lensDistortionWasActive;
-            _lensDistortion.enabled.value = _lensDistortionWasEnabled;
-            _lensDistortion.intensity.value = _lensDistortionIntensity;
-            _lensDistortion.centerX.value = _lensDistortionCenterX;
-            _lensDistortion.centerY.value = _lensDistortionCenterY;
-            _lensDistortion.intensityX.value = _lensDistortionIntensityX;
-            _lensDistortion.intensityY.value = _lensDistortionIntensityY;
-            _lensDistortion.scale.value = _lensDistortionScale;
-        }
-
-        if (forget)
-        {
-            _lensDistortion = null;
-        }
-    }
-
-    private void TrackChromaticAberration(PostProcessChromaticAberration chromaticAberration)
-    {
-        if (ReferenceEquals(_chromaticAberration, chromaticAberration))
-        {
-            return;
-        }
-
-        RestoreChromaticAberration(true);
-        _chromaticAberration = chromaticAberration;
-        _chromaticAberrationWasActive = chromaticAberration.active;
-        _chromaticAberrationWasEnabled = chromaticAberration.enabled.value;
-        _chromaticAberrationIntensity = chromaticAberration.intensity.value;
-        _chromaticAberrationFastMode = chromaticAberration.fastMode.value;
-    }
-
-    private void RestoreChromaticAberration(bool forget)
-    {
-        if (_chromaticAberration != null)
-        {
-            _chromaticAberration.active = _chromaticAberrationWasActive;
-            _chromaticAberration.enabled.value = _chromaticAberrationWasEnabled;
-            _chromaticAberration.intensity.value = _chromaticAberrationIntensity;
-            _chromaticAberration.fastMode.value = _chromaticAberrationFastMode;
-        }
-
-        if (forget)
-        {
-            _chromaticAberration = null;
-        }
-    }
-
-    private void TrackDepthOfField(DepthOfField depthOfField)
-    {
-        if (ReferenceEquals(_depthOfField, depthOfField))
-        {
-            return;
-        }
-
-        RestoreDepthOfField(true);
-        _depthOfField = depthOfField;
-        _depthOfFieldWasActive = depthOfField.active;
-        _depthOfFieldWasEnabled = depthOfField.enabled.value;
-        _depthOfFieldFocusDistance = depthOfField.focusDistance.value;
-        _depthOfFieldAperture = depthOfField.aperture.value;
-        _depthOfFieldFocalLength = depthOfField.focalLength.value;
-        _depthOfFieldKernelSize = depthOfField.kernelSize.value;
-    }
-
-    private void RestoreDepthOfField(bool forget)
-    {
-        if (_depthOfField != null)
-        {
-            _depthOfField.active = _depthOfFieldWasActive;
-            _depthOfField.enabled.value = _depthOfFieldWasEnabled;
-            _depthOfField.focusDistance.value = _depthOfFieldFocusDistance;
-            _depthOfField.aperture.value = _depthOfFieldAperture;
-            _depthOfField.focalLength.value = _depthOfFieldFocalLength;
-            _depthOfField.kernelSize.value = _depthOfFieldKernelSize;
-        }
-
-        if (forget)
-        {
-            _depthOfField = null;
-        }
-    }
-
-    private void TrackMotionBlur(MotionBlur motionBlur)
-    {
-        if (ReferenceEquals(_motionBlur, motionBlur))
-        {
-            return;
-        }
-
-        RestoreMotionBlur(true);
-        _motionBlur = motionBlur;
-        _motionBlurWasActive = motionBlur.active;
-        _motionBlurWasEnabled = motionBlur.enabled.value;
-        _motionBlurShutterAngle = motionBlur.shutterAngle.value;
-        _motionBlurSampleCount = motionBlur.sampleCount.value;
-    }
-
-    private void RestoreMotionBlur(bool forget)
-    {
-        if (_motionBlur != null)
-        {
-            _motionBlur.active = _motionBlurWasActive;
-            _motionBlur.enabled.value = _motionBlurWasEnabled;
-            _motionBlur.shutterAngle.value = _motionBlurShutterAngle;
-            _motionBlur.sampleCount.value = _motionBlurSampleCount;
-        }
-
-        if (forget)
-        {
-            _motionBlur = null;
-        }
-    }
-
-    private void TrackGrain(Grain grain)
-    {
-        if (ReferenceEquals(_grain, grain))
-        {
-            return;
-        }
-
-        RestoreGrain(true);
-        _grain = grain;
-        _grainWasActive = grain.active;
-        _grainWasEnabled = grain.enabled.value;
-        _grainColored = grain.colored.value;
-        _grainIntensity = grain.intensity.value;
-        _grainSize = grain.size.value;
-        _grainLuminanceContribution = grain.lumContrib.value;
-    }
-
-    private void RestoreGrain(bool forget)
-    {
-        if (_grain != null)
-        {
-            _grain.active = _grainWasActive;
-            _grain.enabled.value = _grainWasEnabled;
-            _grain.colored.value = _grainColored;
-            _grain.intensity.value = _grainIntensity;
-            _grain.size.value = _grainSize;
-            _grain.lumContrib.value = _grainLuminanceContribution;
-        }
-
-        if (forget)
-        {
-            _grain = null;
-        }
-    }
-
-    private void TrackColorGrading(ColorGrading colorGrading)
-    {
-        if (ReferenceEquals(_colorGrading, colorGrading))
-        {
-            return;
-        }
-
-        RestoreColorGrading(true);
-        _colorGrading = colorGrading;
-        _colorGradingWasActive = colorGrading.active;
-        _colorGradingWasEnabled = colorGrading.enabled.value;
-        _colorGradingPostExposure = colorGrading.postExposure.value;
-        _colorGradingSaturation = colorGrading.saturation.value;
-        _colorGradingContrast = colorGrading.contrast.value;
-        _colorGradingGamma = colorGrading.gamma.value;
-        _colorGradingColorFilter = colorGrading.colorFilter.value;
-    }
-
-    private void RestoreColorGrading(bool forget)
-    {
-        if (_colorGrading != null)
-        {
-            _colorGrading.active = _colorGradingWasActive;
-            _colorGrading.enabled.value = _colorGradingWasEnabled;
-            _colorGrading.postExposure.value = _colorGradingPostExposure;
-            _colorGrading.saturation.value = _colorGradingSaturation;
-            _colorGrading.contrast.value = _colorGradingContrast;
-            _colorGrading.gamma.value = _colorGradingGamma;
-            _colorGrading.colorFilter.value = _colorGradingColorFilter;
-        }
-
-        if (forget)
-        {
-            _colorGrading = null;
-        }
     }
 
     private void UpdateFlashlight()
@@ -1251,13 +711,12 @@ internal sealed class BodyCameraController
         _fieldOfViewOverridden = false;
     }
 
-    private void BeginTracking(Player player, Camera camera, CameraManager cameraManager)
+    private void BeginTracking(Player player, Camera camera, ICameraManager cameraManager)
     {
         Reset();
         _player = player;
         _camera = camera;
         _weaponRenderHook = camera.gameObject.AddComponent<BodycamWeaponRenderHook>();
-        _weaponRenderHook.Controller = this;
         _cameraLodBias = camera.GetComponent<CameraLodBiasController>();
         var nativeFov = cameraManager?.Fov ?? 0f;
         _nativeFieldOfView = nativeFov > 1f && nativeFov < 179f ? nativeFov : camera.fieldOfView;
@@ -1487,6 +946,11 @@ internal sealed class BodyCameraController
         _movementPosition = Vector3.Lerp(_movementPosition, targetPosition, smoothing);
         _movementRotation = Vector3.Lerp(_movementRotation, targetRotation, smoothing);
         _detailedMovementRotation = Vector3.Lerp(_detailedMovementRotation, detailedRotation, smoothing);
+        if (!_reportedDetailedMovement && speed > 1f && _detailedMovementRotation.sqrMagnitude > 0.0001f)
+        {
+            _reportedDetailedMovement = true;
+            _logger.LogInfo($"Bodycam detailed movement sample: pitch={_detailedMovementRotation.x:F3}, roll={_detailedMovementRotation.z:F3} degrees.");
+        }
     }
 
     private static float SignedPerlin(float seed, float time)
@@ -1572,7 +1036,7 @@ internal sealed class BodyCameraController
         }
 
         var animationPosition = weaponRoot.localPosition;
-        if (ReferenceEquals(weaponRoot, _visualWeaponRoot))
+        if (GameObjectIdentity.Same(weaponRoot, _visualWeaponRoot))
         {
             animationPosition -= _appliedWeaponOffset;
         }
@@ -1581,7 +1045,7 @@ internal sealed class BodyCameraController
         var handPosition = leftPalm != null
             ? player.Transform.Original.InverseTransformPoint(leftPalm.position)
             : Vector3.zero;
-        if (!ReferenceEquals(_currentWeaponOperation, operation))
+        if (!GameObjectIdentity.Same(_currentWeaponOperation, operation))
         {
             _currentWeaponOperation = operation;
             _weaponActionStartPosition = animationPosition;
@@ -1695,7 +1159,7 @@ internal sealed class BodyCameraController
             return 0f;
         }
 
-        return Mathf.Clamp01(AimingWeightRef(weaponAnimation));
+        return Mathf.Clamp01(weaponAnimation._aimingWeight);
     }
 
     private static float ExpLerp(float current, float target, float speed, float deltaTime)

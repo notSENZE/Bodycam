@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using Comfort.Common;
+using BepInEx.Logging;
 using EFT;
 using EFT.Ballistics;
 using EFT.CameraControl;
@@ -12,6 +13,9 @@ using EFT.Interactive;
 using EFT.InventoryLogic;
 using EFT.UI.Screens;
 using UnityEngine;
+using RenderStackStructure.Core;
+using StackVisorEffect = RenderStackStructure.ImageEffects.VisorEffectStructure.VisorEffect;
+using StackVisorMask = RenderStackStructure.ImageEffects.VisorEffectStructure.EMask;
 
 namespace SenzeBodycam;
 
@@ -31,6 +35,7 @@ internal sealed class BodycamOverlay
 
     private readonly ModConfig _settings;
     private readonly BodyCameraController _bodyCamera;
+    private readonly ManualLogSource _log;
     private readonly HashSet<ProjectileHitKey> _projectileHits = new HashSet<ProjectileHitKey>();
     private readonly Dictionary<string, FaceMosaic> _faceMosaics = new Dictionary<string, FaceMosaic>();
     private readonly RaycastHit[] _faceOcclusionHits = new RaycastHit[24];
@@ -47,7 +52,7 @@ internal sealed class BodycamOverlay
     private Mesh _faceMosaicMesh;
     private Material _faceMosaicMaterial;
     private Camera _nativeVisorCamera;
-    private VisorEffect _nativeVisorEffect;
+    private StackVisorEffect _nativeVisorEffect;
     private PlayerCameraController _nativeVisorController;
     private bool _nativeVisorForced;
     private bool _nativeVisorVisible;
@@ -65,20 +70,21 @@ internal sealed class BodycamOverlay
     private int _nativeVisorBlurIterations;
     private float _nativeVisorMinLightValue;
     private bool _nativeVisorAffectedByLight;
-    private RenderTexture _nativeLensDamageTexture;
+    private Texture _nativeLensDamageSource;
     private Texture2D _nativeLensDamageDisplayTexture;
     private int _nativeLensHitCount;
-    private bool _nativeLensDamageDirty;
     private GUIStyle _realBodycamPrimaryStyle;
     private GUIStyle _realBodycamSecondaryStyle;
     private GUIStyle _magazineCountStyle;
     private GUIStyle _magazineAmmoStyle;
     private GUIStyle _disconnectStyle;
-    private Font _bahnschriftFont;
     private int _cachedFontSize;
     private int _cachedMagazineFontSize;
     private int _cachedRecordingTextFontSize;
     private Player _damageOwner;
+    private Player _damageEventPlayer;
+    private Player.DamageDelegate _damageEventHandler;
+    private bool _reportedCombatDamage;
     private Player _raidOwner;
     private bool _disconnected;
     private float _nextNoiseUpdate;
@@ -92,10 +98,11 @@ internal sealed class BodycamOverlay
     private float _interferenceBandHeight;
     private float _interferenceColorOffset;
 
-    internal BodycamOverlay(ModConfig settings, BodyCameraController bodyCamera)
+    internal BodycamOverlay(ModConfig settings, BodyCameraController bodyCamera, ManualLogSource log)
     {
         _settings = settings;
         _bodyCamera = bodyCamera;
+        _log = log;
     }
 
     internal bool TriggerElectricalInterference(float intensity, float duration)
@@ -174,6 +181,8 @@ internal sealed class BodycamOverlay
 
     internal void Dispose()
     {
+        UpdateDamageSubscription(null);
+        _damageEventHandler = null;
         RestoreNativeVisorLensEffect();
         RemoveFaceMosaicCapture();
         DestroyFaceMosaicRenderer();
@@ -182,22 +191,13 @@ internal sealed class BodycamOverlay
         DestroyTexture(_recordingLabelTexture);
         DestroyTexture(_senzeLogoTexture);
         DestroyTexture(_disconnectNoiseTexture);
-        if (_bahnschriftFont != null)
-        {
-            UnityEngine.Object.Destroy(_bahnschriftFont);
-        }
-        if (_nativeLensDamageTexture != null)
-        {
-            UnityEngine.Object.Destroy(_nativeLensDamageTexture);
-        }
         DestroyTexture(_nativeLensDamageDisplayTexture);
         _scanlineTexture = null;
         _recordingLabelTexture = null;
         _dimRecordingLabelTexture = null;
         _senzeLogoTexture = null;
         _disconnectNoiseTexture = null;
-        _bahnschriftFont = null;
-        _nativeLensDamageTexture = null;
+        _nativeLensDamageSource = null;
         _nativeLensDamageDisplayTexture = null;
         ClearFaceCensorTextures();
         _damageOwner = null;
@@ -211,12 +211,14 @@ internal sealed class BodycamOverlay
 
     internal void ApplyCameraEffects(PlayerCameraController cameraController)
     {
+        UpdateDamageSubscription(_bodyCamera.OverlayPlayer);
         UpdateFaceMosaicCapture();
         UpdateNativeVisorLensEffect(cameraController);
     }
 
     internal void RefreshLensState()
     {
+        UpdateDamageSubscription(_bodyCamera.OverlayPlayer);
         if (!CanUseBodycamLens())
         {
             RestoreNativeVisorLensEffect();
@@ -240,7 +242,76 @@ internal sealed class BodycamOverlay
         return TryGetMagazineContext(false, out _, out _, out _);
     }
 
-    internal void AddDamage(float damage, float absorbed)
+    private void UpdateDamageSubscription(Player player)
+    {
+        if (GameObjectIdentity.Same(_damageEventPlayer, player))
+        {
+            return;
+        }
+
+        if (_damageEventPlayer != null && _damageEventHandler != null)
+        {
+            _damageEventPlayer.remove_OnDamageReceived(_damageEventHandler);
+        }
+
+        _damageEventPlayer = null;
+        if (player == null || !player.IsYourPlayer)
+        {
+            return;
+        }
+
+        if (_damageEventHandler == null)
+        {
+            _damageEventHandler = (Action<float, EBodyPart, EDamageType, float, MaterialType>)OnDamageReceived;
+        }
+
+        player.add_OnDamageReceived(_damageEventHandler);
+        _damageEventPlayer = player;
+    }
+
+    private void OnDamageReceived(float damage, EBodyPart part, EDamageType type, float absorbed, MaterialType special)
+    {
+        var player = _damageEventPlayer;
+        if (player == null || !player.IsYourPlayer || damage + absorbed <= 0f
+            || (type & EDamageType.Bullet) != 0 || !IsCombatDamage(type))
+        {
+            return;
+        }
+
+        if ((type & EDamageType.Impact) == 0)
+        {
+            var force = (type & (EDamageType.Explosion | EDamageType.ThermobaricExplosion)) != 0
+                ? 1.5f
+                : Mathf.Clamp((damage + absorbed) / 55f, 0.3f, 1.5f);
+            _bodyCamera.AddImpact(player, force);
+        }
+
+        if (!_reportedCombatDamage && _bodyCamera.ShouldDrawOverlay)
+        {
+            _reportedCombatDamage = true;
+            _log.LogInfo($"Bodycam non-projectile combat damage event: {type}.");
+        }
+
+        AddDamage();
+    }
+
+    private static bool IsCombatDamage(EDamageType type)
+    {
+        const EDamageType combatDamage = EDamageType.Explosion
+            | EDamageType.GrenadeFragment
+            | EDamageType.Impact
+            | EDamageType.Melee
+            | EDamageType.Landmine
+            | EDamageType.Sniper
+            | EDamageType.Blunt
+            | EDamageType.Btr
+            | EDamageType.Artillery
+            | EDamageType.HotGases
+            | EDamageType.ThermobaricExplosion;
+        return (type & combatDamage) != 0;
+    }
+
+    private void AddDamage()
     {
         if (!CanTrackDamageEffects())
         {
@@ -281,14 +352,13 @@ internal sealed class BodycamOverlay
 
     private void AddLensDamage()
     {
-        if (_nativeLensHitCount >= 2)
+        if (_nativeLensHitCount >= _nativeLensDamageMarks.Length)
         {
             return;
         }
 
         _nativeLensDamageMarks[_nativeLensHitCount] = CreateLensDamageMark();
         _nativeLensHitCount++;
-        _nativeLensDamageDirty = true;
     }
 
     private LensDamageMark CreateLensDamageMark()
@@ -418,7 +488,7 @@ internal sealed class BodycamOverlay
         if (!_settings.FaceCensorEnabled.Value
             || !_settings.ModEnabled.Value
             || !_bodyCamera.ShouldDrawOverlay
-            || !ReferenceEquals(camera, _bodyCamera.OverlayCamera)
+            || !GameObjectIdentity.Same(camera, _bodyCamera.OverlayCamera)
             || !Singleton<GameWorld>.Instantiated
             || !IsCensorshipViewActive())
         {
@@ -447,7 +517,7 @@ internal sealed class BodycamOverlay
         {
             var player = registeredPlayer as Player;
             if (player == null
-                || ReferenceEquals(player, localPlayer)
+                || GameObjectIdentity.Same(player, localPlayer)
                 || player.PlayerBones?.Head == null
                 || !player.gameObject.activeInHierarchy)
             {
@@ -589,7 +659,7 @@ internal sealed class BodycamOverlay
         if (!_settings.FaceCensorEnabled.Value
             || !_settings.ModEnabled.Value
             || !_bodyCamera.ShouldDrawOverlay
-            || !ReferenceEquals(camera, _bodyCamera.OverlayCamera)
+            || !GameObjectIdentity.Same(camera, _bodyCamera.OverlayCamera)
             || !IsCensorshipViewActive()
             || !EnsureFaceMosaicRenderer())
         {
@@ -860,13 +930,13 @@ internal sealed class BodycamOverlay
             }
 
             var hitPlayer = gameWorld.GetPlayerByCollider(hit.collider);
-            if (ReferenceEquals(hitPlayer, localPlayer)
+            if (GameObjectIdentity.Same(hitPlayer, localPlayer)
                 || ColliderBelongsToPlayer(hit.collider, localPlayer))
             {
                 continue;
             }
 
-            if (ReferenceEquals(hitPlayer, targetPlayer)
+            if (GameObjectIdentity.Same(hitPlayer, targetPlayer)
                 || ColliderBelongsToRoot(hit.collider, targetRoot))
             {
                 nearestTarget = Mathf.Min(nearestTarget, hit.distance);
@@ -890,7 +960,7 @@ internal sealed class BodycamOverlay
         var colliderTransform = collider?.transform;
         return root != null
             && colliderTransform != null
-            && (ReferenceEquals(colliderTransform, root)
+            && (GameObjectIdentity.Same(colliderTransform, root)
                 || colliderTransform.IsChildOf(root));
     }
 
@@ -925,7 +995,7 @@ internal sealed class BodycamOverlay
     private void UpdateFaceMosaicCapture()
     {
         var camera = _bodyCamera.OverlayCamera;
-        if (!ReferenceEquals(_faceCaptureCamera, camera))
+        if (!GameObjectIdentity.Same(_faceCaptureCamera, camera))
         {
             RemoveFaceMosaicCapture();
             _faceCaptureCamera = camera;
@@ -965,17 +1035,26 @@ internal sealed class BodycamOverlay
     private void UpdateNativeVisorLensEffect(PlayerCameraController cameraController)
     {
         var camera = _bodyCamera.OverlayCamera;
-        if (!ReferenceEquals(_nativeVisorCamera, camera)
-            || !ReferenceEquals(_nativeVisorController, cameraController))
+        if (!GameObjectIdentity.Same(_nativeVisorCamera, camera)
+            || !GameObjectIdentity.Same(_nativeVisorController, cameraController))
         {
             RestoreNativeVisorLensEffect();
             _nativeVisorCamera = camera;
             _nativeVisorController = cameraController;
-            _nativeVisorEffect = camera != null ? camera.GetComponent<VisorEffect>() : null;
-            _nativeLensDamageDirty = true;
+            _nativeVisorEffect = null;
         }
 
-        UpdateNativeLensDamageTexture();
+        if (_nativeVisorEffect == null && camera != null)
+        {
+            var renderer = RenderStackInstance.Instance?.FindRenderer(camera);
+            _nativeVisorEffect = renderer?.GetImageEffect(typeof(StackVisorEffect))?.TryCast<StackVisorEffect>();
+        }
+
+        if (_nativeVisorEffect != null && _nativeVisorEffect._profile != null
+            && _nativeVisorEffect._material != null && _nativeLensHitCount > 0)
+        {
+            EnsureNativeLensDamageTexture();
+        }
         var smearStrength = Mathf.Clamp01(_settings.LensSmearStrength.Value);
         if (!CanUseBodycamLens())
         {
@@ -986,21 +1065,21 @@ internal sealed class BodycamOverlay
         if (!_nativeVisorForced)
         {
             _nativeVisorVisible = _nativeVisorEffect.Visible;
-            _nativeVisorWasEnabled = _nativeVisorEffect.enabled;
+            _nativeVisorWasEnabled = _nativeVisorEffect.IsEnabled;
             _nativeVisorIntensity = _nativeVisorEffect.Intensity;
-            var visorMaterial = _nativeVisorEffect.GetMaterial();
+            var visorMaterial = _nativeVisorEffect._material;
             _nativeVisorMaskTexture = visorMaterial.GetTexture("_Mask");
             _nativeVisorScratchTexture = visorMaterial.GetTexture("_ScratchesTex");
             _nativeVisorBlurMaskTexture = visorMaterial.GetTexture("_BlurMask");
             _nativeVisorDistortMaskTexture = visorMaterial.GetTexture("_DistortMask");
             _nativeVisorGlassDamageTexture = visorMaterial.GetTexture("_GlassDamageTex");
-            _nativeVisorScratchIntensity = _nativeVisorEffect.ScratcesIntensity;
-            _nativeVisorDistortIntensity = _nativeVisorEffect.DistortIntensity;
-            _nativeVisorBlurSize = _nativeVisorEffect.blurSize;
-            _nativeVisorDownsample = _nativeVisorEffect.downsample;
-            _nativeVisorBlurIterations = _nativeVisorEffect.blurIterations;
-            _nativeVisorMinLightValue = _nativeVisorEffect.MinLightValue;
-            _nativeVisorAffectedByLight = _nativeVisorEffect.IsAffectedByLight;
+            _nativeVisorScratchIntensity = _nativeVisorEffect._profile._scratchesIntensity;
+            _nativeVisorDistortIntensity = _nativeVisorEffect._profile._distortIntensity;
+            _nativeVisorBlurSize = _nativeVisorEffect._profile._blurSize;
+            _nativeVisorDownsample = _nativeVisorEffect._profile._downsample;
+            _nativeVisorBlurIterations = _nativeVisorEffect._profile._blurIterations;
+            _nativeVisorMinLightValue = _nativeVisorEffect._profile._minLightValue;
+            _nativeVisorAffectedByLight = _nativeVisorEffect._profile._isAffectedByLight;
             _nativeVisorForced = true;
         }
 
@@ -1015,7 +1094,7 @@ internal sealed class BodycamOverlay
             return;
         }
 
-        if (_nativeVisorForced && ReferenceEquals(camera, _nativeVisorCamera))
+        if (_nativeVisorForced && GameObjectIdentity.Same(camera, _nativeVisorCamera))
         {
             ApplyPersistentLensSmear(Mathf.Clamp01(_settings.LensSmearStrength.Value));
         }
@@ -1024,7 +1103,9 @@ internal sealed class BodycamOverlay
     private bool CanUseBodycamLens()
     {
         return _nativeVisorEffect != null
-            && ReferenceEquals(_bodyCamera.OverlayCamera, _nativeVisorCamera)
+            && _nativeVisorEffect._profile != null
+            && _nativeVisorEffect._material != null
+            && GameObjectIdentity.Same(_bodyCamera.OverlayCamera, _nativeVisorCamera)
             && _settings.LensSmearStrength.Value > 0.001f
             && _settings.OverlayEffectsEnabled.Value
             && IsCameraTrackingActive();
@@ -1032,22 +1113,26 @@ internal sealed class BodycamOverlay
 
     private bool IsCameraTrackingActive()
     {
-        return _bodyCamera.OverlayPlayer?.PointOfView == EPointOfView.FirstPerson
-            && _settings.ModEnabled.Value
-            && _bodyCamera.ShouldDrawOverlay;
+        return _bodyCamera.ShouldDrawOverlay;
     }
 
     private void ApplyPersistentLensSmear(float visibility)
     {
+        _nativeVisorEffect.IsEnabled = true;
         _nativeVisorEffect.Visible = true;
-        _nativeVisorEffect.SetMask(VisorEffect.EMask.NoMask);
-        _nativeVisorEffect.ScratcesIntensity = visibility;
-        _nativeVisorEffect.DistortIntensity = 0f;
-        _nativeVisorEffect.blurSize = 0f;
-        _nativeVisorEffect.downsample = 0;
-        _nativeVisorEffect.blurIterations = 0;
-        _nativeVisorEffect.MinLightValue = 0f;
-        _nativeVisorEffect.IsAffectedByLight = false;
+        _nativeVisorEffect.SetMask(StackVisorMask.NoMask);
+        _nativeVisorEffect._profile._scratchesIntensity = visibility;
+        _nativeVisorEffect._profile._distortIntensity = 0f;
+        _nativeVisorEffect._profile._blurSize = 0f;
+        _nativeVisorEffect._profile._downsample = 0;
+        _nativeVisorEffect._profile._blurIterations = 0;
+        _nativeVisorEffect._profile._minLightValue = 0f;
+        _nativeVisorEffect._profile._isAffectedByLight = false;
+        var material = _nativeVisorEffect._material;
+        material.SetFloat(StackVisorEffect.ScratchesIntensityId, visibility);
+        material.SetFloat(StackVisorEffect.DistortIntensityId, 0f);
+        material.SetFloat(StackVisorEffect.MinLightValueId, 0f);
+        material.SetFloat(StackVisorEffect.IsAffectedByLightId, 0f);
         _nativeVisorEffect.SetIntensity(1f);
     }
 
@@ -1057,20 +1142,24 @@ internal sealed class BodycamOverlay
         {
             return;
         }
-        if (_nativeVisorEffect == null)
+        if (_nativeVisorEffect == null || _nativeVisorEffect._profile == null || _nativeVisorEffect._material == null)
         {
             _nativeVisorForced = false;
             return;
         }
 
-        _nativeVisorEffect.ScratcesIntensity = _nativeVisorScratchIntensity;
-        _nativeVisorEffect.DistortIntensity = _nativeVisorDistortIntensity;
-        _nativeVisorEffect.blurSize = _nativeVisorBlurSize;
-        _nativeVisorEffect.downsample = _nativeVisorDownsample;
-        _nativeVisorEffect.blurIterations = _nativeVisorBlurIterations;
-        _nativeVisorEffect.MinLightValue = _nativeVisorMinLightValue;
-        _nativeVisorEffect.IsAffectedByLight = _nativeVisorAffectedByLight;
-        var visorMaterial = _nativeVisorEffect.GetMaterial();
+        _nativeVisorEffect._profile._scratchesIntensity = _nativeVisorScratchIntensity;
+        _nativeVisorEffect._profile._distortIntensity = _nativeVisorDistortIntensity;
+        _nativeVisorEffect._profile._blurSize = _nativeVisorBlurSize;
+        _nativeVisorEffect._profile._downsample = _nativeVisorDownsample;
+        _nativeVisorEffect._profile._blurIterations = _nativeVisorBlurIterations;
+        _nativeVisorEffect._profile._minLightValue = _nativeVisorMinLightValue;
+        _nativeVisorEffect._profile._isAffectedByLight = _nativeVisorAffectedByLight;
+        var visorMaterial = _nativeVisorEffect._material;
+        visorMaterial.SetFloat(StackVisorEffect.ScratchesIntensityId, _nativeVisorScratchIntensity);
+        visorMaterial.SetFloat(StackVisorEffect.DistortIntensityId, _nativeVisorDistortIntensity);
+        visorMaterial.SetFloat(StackVisorEffect.MinLightValueId, _nativeVisorMinLightValue);
+        visorMaterial.SetFloat(StackVisorEffect.IsAffectedByLightId, _nativeVisorAffectedByLight ? 1f : 0f);
         visorMaterial.SetTexture("_Mask", _nativeVisorMaskTexture);
         visorMaterial.SetTexture("_ScratchesTex", _nativeVisorScratchTexture);
         visorMaterial.SetTexture("_BlurMask", _nativeVisorBlurMaskTexture);
@@ -1078,13 +1167,16 @@ internal sealed class BodycamOverlay
         visorMaterial.SetTexture("_GlassDamageTex", _nativeVisorGlassDamageTexture);
         _nativeVisorEffect.Visible = _nativeVisorVisible;
         _nativeVisorEffect.SetIntensity(_nativeVisorIntensity);
-        _nativeVisorEffect.enabled = _nativeVisorWasEnabled;
+        _nativeVisorEffect.IsEnabled = _nativeVisorWasEnabled;
 
         var player = _nativeVisorController?.Player;
-        var faceShield = player?.PointOfView == EPointOfView.FirstPerson
-            ? player.FaceCoverObserver?.Component ?? player.FaceShieldObserver?.Component
+        var faceShield = BodyCameraController.HasFirstPersonView(player)
+            ? player.FaceCoverShieldObserver?.Component ?? player.FaceShieldObserver?.Component
             : null;
-        _nativeVisorController?.OnFaceShieldComponentChanged(faceShield);
+        if (BodyCameraController.HasFirstPersonView(player))
+        {
+            _nativeVisorController?.OnFaceShieldComponentChanged(faceShield);
+        }
 
         _nativeVisorForced = false;
         _nativeVisorMaskTexture = null;
@@ -1094,82 +1186,69 @@ internal sealed class BodycamOverlay
         _nativeVisorGlassDamageTexture = null;
     }
 
-    private void UpdateNativeLensDamageTexture()
+    private void EnsureNativeLensDamageTexture()
     {
-        if (_nativeVisorEffect == null || _nativeVisorCamera == null)
+        var source = _nativeVisorEffect?._profile?.GlassDamageMaterial?.mainTexture;
+        if (source == null)
         {
             return;
         }
 
-        if (_nativeLensDamageTexture == null
-            || _nativeLensDamageTexture.width != Screen.width
-            || _nativeLensDamageTexture.height != Screen.height)
+        if (_nativeLensDamageDisplayTexture != null && GameObjectIdentity.Same(source, _nativeLensDamageSource))
         {
-            if (_nativeLensDamageTexture != null)
+            return;
+        }
+
+        DestroyTexture(_nativeLensDamageDisplayTexture);
+        _nativeLensDamageDisplayTexture = null;
+        _nativeLensDamageSource = null;
+
+        var target = RenderTexture.GetTemporary(source.width, source.height, 0, RenderTextureFormat.ARGB32);
+        var previousTarget = RenderTexture.active;
+        var texture = new Texture2D(source.width, source.height, TextureFormat.RGBA32, false)
+        {
+            name = "Bodycam Lens Damage Mark",
+            filterMode = FilterMode.Bilinear,
+            wrapMode = TextureWrapMode.Clamp,
+            hideFlags = HideFlags.HideAndDontSave
+        };
+
+        try
+        {
+            Graphics.Blit(source, target);
+            RenderTexture.active = target;
+            texture.ReadPixels(new Rect(0f, 0f, source.width, source.height), 0, 0, false);
+            var pixels = texture.GetPixels32();
+            var featherWidth = Mathf.Max(1f, Mathf.Min(texture.width, texture.height) * 0.04f);
+
+            // The authored crack extends to the texture border. Fade the tips before rotating each mark.
+            for (var y = 0; y < texture.height; y++)
             {
-                UnityEngine.Object.Destroy(_nativeLensDamageTexture);
+                for (var x = 0; x < texture.width; x++)
+                {
+                    var index = y * texture.width + x;
+                    var edgeDistance = Mathf.Min(Mathf.Min(x, texture.width - 1 - x),
+                        Mathf.Min(y, texture.height - 1 - y));
+                    var fade = Mathf.Clamp01(edgeDistance / featherWidth);
+                    var alpha = (byte)Mathf.RoundToInt(pixels[index].a * fade);
+                    pixels[index] = new Color32(205, 208, 202, alpha);
+                }
             }
 
-            _nativeLensDamageTexture = new RenderTexture(
-                Screen.width,
-                Screen.height,
-                0,
-                RenderTextureFormat.R8,
-                RenderTextureReadWrite.Default)
+            texture.SetPixels32(pixels);
+            texture.Apply(false, true);
+            _nativeLensDamageDisplayTexture = texture;
+            _nativeLensDamageSource = source;
+        }
+        finally
+        {
+            RenderTexture.active = previousTarget;
+            RenderTexture.ReleaseTemporary(target);
+            if (_nativeLensDamageDisplayTexture == null)
             {
-                name = "Senze Bodycam Lens Damage",
-                filterMode = FilterMode.Bilinear,
-                autoGenerateMips = false,
-                useMipMap = false,
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            DestroyTexture(_nativeLensDamageDisplayTexture);
-            _nativeLensDamageDisplayTexture = new Texture2D(
-                Screen.width,
-                Screen.height,
-                TextureFormat.RGBA32,
-                false)
-            {
-                name = "Senze Bodycam Neutral Lens Damage",
-                filterMode = FilterMode.Bilinear,
-                wrapMode = TextureWrapMode.Clamp,
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            _nativeLensDamageDirty = true;
+                DestroyTexture(texture);
+            }
         }
-
-        if (!_nativeLensDamageDirty)
-        {
-            return;
-        }
-
-        var previousTarget = RenderTexture.active;
-        Graphics.SetRenderTarget(_nativeLensDamageTexture);
-        GL.Clear(true, true, Color.clear);
-        for (var index = 0; index < _nativeLensHitCount; index++)
-        {
-            var mark = _nativeLensDamageMarks[index];
-            var position = new Vector3(mark.Position.x, mark.Position.y);
-            var scale = new Vector3(mark.Size / _nativeVisorCamera.aspect, mark.Size);
-            _nativeVisorEffect.Draw(position, scale, mark.Rotation);
-        }
-
-        _nativeLensDamageDisplayTexture.ReadPixels(
-            new Rect(0f, 0f, _nativeLensDamageTexture.width, _nativeLensDamageTexture.height),
-            0,
-            0,
-            false);
-        var damagePixels = _nativeLensDamageDisplayTexture.GetPixels32();
-        for (var index = 0; index < damagePixels.Length; index++)
-        {
-            var mask = damagePixels[index].r;
-            damagePixels[index] = new Color32(205, 208, 202, mask);
-        }
-        _nativeLensDamageDisplayTexture.SetPixels32(damagePixels);
-        _nativeLensDamageDisplayTexture.Apply(false, false);
-
-        RenderTexture.active = previousTarget;
-        _nativeLensDamageDirty = false;
     }
 
     private void DrawNativeLensDamage()
@@ -1184,12 +1263,27 @@ internal sealed class BodycamOverlay
         }
 
         var previousColor = GUI.color;
+        var previousMatrix = GUI.matrix;
         GUI.color = new Color(1f, 1f, 1f, visibility);
-        GUI.DrawTexture(
-            new Rect(0f, 0f, Screen.width, Screen.height),
-            _nativeLensDamageDisplayTexture,
-            ScaleMode.StretchToFill,
-            true);
+
+        // The native glassshield_damage2 asset has one impact centre, left and below its midpoint.
+        const float impactAnchorX = 0.37f;
+        const float impactAnchorY = 0.56f;
+        for (var index = 0; index < _nativeLensHitCount; index++)
+        {
+            var mark = _nativeLensDamageMarks[index];
+            var impact = new Vector2((mark.Position.x + 1f) * 0.5f * Screen.width,
+                (1f - mark.Position.y) * 0.5f * Screen.height);
+            var height = mark.Size * 0.5f * Screen.height;
+            var width = height * _nativeLensDamageDisplayTexture.width / _nativeLensDamageDisplayTexture.height;
+            var rect = new Rect(impact.x - width * impactAnchorX, impact.y - height * impactAnchorY, width, height);
+
+            GUI.matrix = previousMatrix;
+            GUIUtility.RotateAroundPivot(mark.Rotation, impact);
+            GUI.DrawTexture(rect, _nativeLensDamageDisplayTexture, ScaleMode.StretchToFill, true);
+        }
+
+        GUI.matrix = previousMatrix;
         GUI.color = previousColor;
     }
 
@@ -1292,11 +1386,11 @@ internal sealed class BodycamOverlay
         var lineHeight = 31f * textScale;
         GUI.Label(
             new Rect(textLeft, textTop, textWidth, lineHeight),
-            lineOne,
+            new GUIContent(lineOne),
             _realBodycamPrimaryStyle);
         GUI.Label(
             new Rect(textLeft, textTop + lineHeight, textWidth, lineHeight),
-            lineTwo,
+            new GUIContent(lineTwo),
             _realBodycamSecondaryStyle);
     }
 
@@ -1436,7 +1530,7 @@ internal sealed class BodycamOverlay
         }
 
         var gameDateTime = Singleton<GameWorld>.Instance?.GameDateTime;
-        return gameDateTime?.Calculate();
+        return gameDateTime == null ? null : new DateTime(gameDateTime.Calculate().Ticks);
     }
 
     private void EnsureTextures()
@@ -1465,7 +1559,6 @@ internal sealed class BodycamOverlay
 
     private void EnsureStyles(float scale)
     {
-        EnsureBahnschriftFont();
         var fontSize = Mathf.Max(11, Mathf.RoundToInt(18f * scale));
         var magazineScale = scale * Mathf.Clamp(_settings.MagazineCheckLabelScale.Value, 0.6f, 1.8f);
         var magazineFontSize = Mathf.Max(11, Mathf.RoundToInt(15f * magazineScale));
@@ -1482,27 +1575,13 @@ internal sealed class BodycamOverlay
         _cachedMagazineFontSize = magazineFontSize;
         _cachedRecordingTextFontSize = recordingTextFontSize;
         _realBodycamPrimaryStyle = CreateStyle(recordingTextFontSize, TextAnchor.MiddleRight, FontStyle.Normal);
-        _realBodycamPrimaryStyle.font = _bahnschriftFont;
         _realBodycamPrimaryStyle.normal.textColor = new Color(0.96f, 0.96f, 0.96f, 0.96f);
         _realBodycamSecondaryStyle = CreateStyle(recordingTextFontSize, TextAnchor.MiddleRight, FontStyle.Normal);
-        _realBodycamSecondaryStyle.font = _bahnschriftFont;
         _realBodycamSecondaryStyle.normal.textColor = new Color(0.96f, 0.96f, 0.96f, 0.96f);
         _magazineCountStyle = CreateStyle(magazineFontSize, TextAnchor.MiddleLeft, FontStyle.Bold);
         _magazineAmmoStyle = CreateStyle(Mathf.Max(10, Mathf.RoundToInt(13f * magazineScale)), TextAnchor.MiddleLeft, FontStyle.Normal);
         _disconnectStyle = CreateStyle(Mathf.Max(26, Mathf.RoundToInt(46f * scale)), TextAnchor.MiddleCenter, FontStyle.Bold);
         _disconnectStyle.normal.textColor = new Color(0.78f, 0.035f, 0.025f, 0.96f);
-    }
-
-    private void EnsureBahnschriftFont()
-    {
-        if (_bahnschriftFont != null)
-        {
-            return;
-        }
-
-        _bahnschriftFont = Font.CreateDynamicFontFromOSFont(
-            new[] { "Bahnschrift Light", "Bahnschrift" },
-            48);
     }
 
     private static GUIStyle CreateStyle(int fontSize, TextAnchor alignment, FontStyle fontStyle)
@@ -1643,7 +1722,7 @@ internal sealed class BodycamOverlay
         }
 
         var player = _bodyCamera.OverlayPlayer;
-        if (player != null && !ReferenceEquals(_raidOwner, player))
+        if (player != null && !GameObjectIdentity.Same(_raidOwner, player))
         {
             ClearFaceCensorTextures();
             _raidOwner = player;
@@ -1662,15 +1741,15 @@ internal sealed class BodycamOverlay
 
     private void ResetNativeLensDamage()
     {
+        _reportedCombatDamage = false;
         _nativeLensHitCount = 0;
         Array.Clear(_nativeLensDamageMarks, 0, _nativeLensDamageMarks.Length);
-        _nativeLensDamageDirty = true;
     }
 
     private void EnsureDamageOwner()
     {
         var player = _bodyCamera.OverlayPlayer;
-        if (ReferenceEquals(_damageOwner, player))
+        if (GameObjectIdentity.Same(_damageOwner, player))
         {
             return;
         }

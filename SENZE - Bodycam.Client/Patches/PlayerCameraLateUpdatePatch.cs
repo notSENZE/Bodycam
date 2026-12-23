@@ -1,16 +1,28 @@
 using EFT.CameraControl;
 using HarmonyLib;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 
 namespace SenzeBodycam.Patches;
 
-[HarmonyPatch(typeof(PlayerCameraController), nameof(PlayerCameraController.LateUpdate))]
-internal static class PlayerCameraLateUpdatePatch
+
+internal sealed class PlayerCameraLateUpdatePatch : ModulePatch
 {
-    [HarmonyPostfix]
+    protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(PlayerCameraController), nameof(PlayerCameraController.LateUpdate));
+
+    [PatchPostfix]
     [HarmonyPriority(Priority.Last)]
     private static void Postfix(PlayerCameraController __instance)
     {
-        PatchContext.BodyCamera?.Apply(__instance);
-        PatchContext.BodycamOverlay?.ApplyCameraEffects(__instance);
+        if (PatchContext.BodyCamera is { } camera)
+        {
+            camera.Apply(__instance);
+            if (!camera.IsActiveFor(__instance.Player))
+            {
+                return;
+            }
+            PatchContext.BodycamOverlay?.ApplyCameraEffects(__instance);
+            PatchContext.RenderEffects?.Update(camera);
+        }
     }
 }

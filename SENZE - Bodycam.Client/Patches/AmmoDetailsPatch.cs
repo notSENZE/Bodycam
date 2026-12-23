@@ -1,14 +1,17 @@
-using System;
 using System.Reflection;
+using System;
+
 using HarmonyLib;
+
+using SPTushonka.Reflection.Patching;
 
 namespace SenzeBodycam.Patches;
 
-[HarmonyPatch]
-internal static class AmmoDetailsPatch
+
+internal sealed class AmmoDetailsPatch : ModulePatch
 {
-    [HarmonyTargetMethod]
-    private static MethodBase TargetMethod()
+
+    protected override MethodBase GetTargetMethod()
     {
         var ownerType = AccessTools.TypeByName("EFT.GamePlayerOwner");
         return AccessTools.Method(
@@ -17,7 +20,7 @@ internal static class AmmoDetailsPatch
             new[] { typeof(int), typeof(int), typeof(int), typeof(string), typeof(bool) });
     }
 
-    [HarmonyPrefix]
+    [PatchPrefix]
     private static bool Prefix()
     {
         return PatchContext.BodycamOverlay?.ShouldReplaceMagazineCheckDetails() != true;

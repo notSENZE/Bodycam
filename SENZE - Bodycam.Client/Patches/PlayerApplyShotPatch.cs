@@ -1,14 +1,18 @@
 using EFT;
 using EFT.Ballistics;
 using HarmonyLib;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace SenzeBodycam.Patches;
 
-[HarmonyPatch(typeof(Player), nameof(Player.ApplyShot))]
-internal static class PlayerApplyShotPatch
+
+internal sealed class PlayerApplyShotPatch : ModulePatch
 {
-    [HarmonyPostfix]
+    protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(Player), nameof(Player.ApplyShot));
+
+    [PatchPostfix]
     private static void Postfix(
         Player __instance,
         DamageInfo damageInfo,

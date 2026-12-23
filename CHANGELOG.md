@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.0.0 — SPT 5
+
+- Ported the client to .NET 10, BepInEx 6 and IL2CPP, and updated the server for SPT 5.0.0.
+- Restored body-mounted camera movement, wide FOV, weapon reactions, recording HUD, flashlight, magazine checks and face censorship.
+- Reworked lens distortion, chromatic aberration, vignette and sensor noise for RenderStack.
+- Retained native effect profiles across level changes and registered missing effects on the first-person renderer.
+- Reworked Night Vision with an adjustable brightness control. F9 toggles Night Vision; the flashlight remains on H.
+- Removed Low-Light mode and the unsupported Fisheye Edge Crop setting.
+- Fixed displaced and duplicated lens damage marks and preserved the two-impact limit.
+- Restored non-projectile combat damage reactions through the native player damage event. Grenade-fragment damage was confirmed in a raid.
+- Adopted the tested configuration as the new defaults.
+- Removed unsupported shader diagnostic queries. Confirmed all eight native patches with SPT IL2CPP Doctor 1.1.0.
+
+Known issues are documented in README.md.
+
 ## 1.2.21
 
 - Removed the experimental right-lean weapon pose and its diagnostic logging.

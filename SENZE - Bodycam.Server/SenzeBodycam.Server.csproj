@@ -4,9 +4,9 @@
     <RootNamespace>SenzeBodycam.Server</RootNamespace>
     <AssemblyName>SenzeBodycam.Server</AssemblyName>
     <OutputType>Library</OutputType>
-    <Version>1.2.21</Version>
-    <AssemblyVersion>1.2.21.0</AssemblyVersion>
-    <FileVersion>1.2.21.0</FileVersion>
+    <Version>2.0.0</Version>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <FileVersion>2.0.0.0</FileVersion>
     <Authors>Senze</Authors>
     <Description>Server-side update notification for Senze Bodycam.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -39,6 +39,6 @@
 
   <Target Name="ValidateSptRuntime" BeforeTargets="ResolveReferences">
     <Error Condition="!Exists('$(SptRuntimeDirectory)\SPTarkov.Server.Core.dll')"
-           Text="SPT server assemblies were not found. Set SptRuntimeDirectory to an SPT 4.1.6 runtime." />
+           Text="SPT server assemblies were not found. Set SptRuntimeDirectory to an SPT 5.0.0 runtime." />
   </Target>
 </Project>

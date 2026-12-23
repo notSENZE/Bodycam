@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using BepInEx.Configuration;
+using KeyboardShortcut = BepInEx.Unity.IL2CPP.Configuration.KeyboardShortcut;
 using UnityEngine;
 
 namespace SenzeBodycam;
@@ -45,9 +46,9 @@ internal sealed class ModConfig
     internal ConfigEntry<float> WeaponActionFollow { get; }
     internal ConfigEntry<float> MagazineLook { get; }
     internal ConfigEntry<bool> SupportToolsEnabled { get; }
-    internal ConfigEntry<bool> LowLightModeEnabled { get; }
-    internal ConfigEntry<KeyboardShortcut> ToggleLowLightModeKey { get; }
+    internal ConfigEntry<KeyboardShortcut> ToggleNightVisionKey { get; }
     internal ConfigEntry<bool> NightVisionEnabled { get; }
+    internal ConfigEntry<float> NightVisionBrightness { get; }
     internal ConfigEntry<KeyboardShortcut> ToggleFlashlightKey { get; }
 
     internal ConfigEntry<bool> OverlayEffectsEnabled { get; }
@@ -56,7 +57,6 @@ internal sealed class ModConfig
     internal ConfigEntry<float> SensorNoiseStrength { get; }
     internal ConfigEntry<bool> FisheyeEffectEnabled { get; }
     internal ConfigEntry<float> FisheyeStrength { get; }
-    internal ConfigEntry<float> FisheyeEdgeCrop { get; }
     internal ConfigEntry<float> ChromaticAberrationStrength { get; }
     internal ConfigEntry<float> MotionBlurStrength { get; }
     internal ConfigEntry<float> EdgeVignetteStrength { get; }
@@ -103,7 +103,7 @@ internal sealed class ModConfig
             "Moves the weapon in the image horizontally from its centred default. Negative = left. Positive = right.");
         CameraVertical = BindRange(config, "11 - Bodycam Position", "Body Offset Y", 0.1188028f, -0.15f, 0.3f,
             "Moves the camera up or down. Positive = up. Negative = down.");
-        CameraForward = BindRange(config, "11 - Bodycam Position", "Body Offset Z", 0.1175305f, -0.15f, 0.25f,
+        CameraForward = BindRange(config, "11 - Bodycam Position", "Body Offset Z", 0.072f, -0.15f, 0.25f,
             "Moves the camera forward or backward. Positive = forward. Negative = backward.");
         BodyRoll = BindRange(config, "11 - Bodycam Position", "Body Roll", 0f, -8f, 8f,
             "Tilts the bodycam while the weapon is below the sights. 0 keeps the horizon level; ADS is unaffected.");
@@ -198,27 +198,34 @@ internal sealed class ModConfig
             "Sets how clearly the camera turns toward the hand during a magazine check.",
             "12.5 - Weapon Actions", "02 - Magazine Check Look");
 
-        const string supportMenu = "13 - LOW-LIGHT, FLASHLIGHT AND NIGHTVISION";
+        const string supportMenu = "13 - FLASHLIGHT AND NIGHTVISION";
         SupportToolsEnabled = BindSwitch(config, "13 - Supporting Tools", "Enabled", true,
-            "Enables Low-Light, Night Vision and the bodycam flashlight. Switching this off leaves other camera and HUD modules active.",
+            "Enables Night Vision and the bodycam flashlight. Switching this off leaves other camera and HUD modules active.",
             supportMenu, "00 - Enabled");
-        ToggleLowLightModeKey = BindShortcut(config, "13 - Low-Light Mode", "Toggle Key", KeyCode.F9,
-            "Cycles Off, Low-Light and Night Vision while this module is enabled. The selected mode is saved.",
-            supportMenu, "01 - Vision Mode Key");
+
+        // Migrate the former vision-cycle shortcut and remove the retired mode from saved configurations.
+        var legacyVisionKey = config.Bind("13 - Low-Light Mode", "Toggle Key", new KeyboardShortcut(KeyCode.F9));
+        var legacyLowLight = config.Bind("13 - Low-Light Mode", "Enabled", false);
+        ToggleNightVisionKey = config.Bind("13.5 - Night Vision", "Toggle Key", legacyVisionKey.Value,
+            new ConfigDescription("Toggles Night Vision on or off while this module is enabled.",
+                null, new CategoryAttribute(supportMenu), new DisplayNameAttribute("01 - Night Vision Key")));
+        config.Remove(legacyVisionKey.Definition);
+        config.Remove(legacyLowLight.Definition);
+
         ToggleFlashlightKey = BindShortcut(config, "13.6 - Bodycam Flashlight", "Toggle Key", KeyCode.H,
             "Turns the weak, wide bodycam flashlight on or off while this module is enabled.",
             supportMenu, "02 - Flashlight Key");
-        LowLightModeEnabled = BindSwitch(config, "13 - Low-Light Mode", "Enabled", false,
-            "Selects the fixed Low-Light sensor mode. F9 cycles the vision modes; Night Vision takes priority if both are selected.",
-            supportMenu, "03 - Low-Light Active");
         NightVisionEnabled = BindSwitch(config, "13.5 - Night Vision", "Enabled", false,
-            "Selects the fixed green Night Vision mode. F9 cycles the vision modes.",
-            supportMenu, "04 - Night Vision Active");
+            "Turns the green Night Vision mode on or off.",
+            supportMenu, "03 - Night Vision Active");
+        NightVisionBrightness = BindRange(config, "13.5 - Night Vision", "Brightness", 1.5f, 0f, 3f,
+            "Adjusts Night Vision amplification in dark areas. 0 = green display without amplification, 1 = mild, 3 = strongest. Takes effect immediately.",
+            supportMenu, "04 - Night Vision Brightness");
 
         OverlayEffectsEnabled = BindSwitch(config, "14 - Bodycam Overlay", "Enabled", true,
             "Enables sensor noise, permanent lens smears, damage marks and weather interference. Recording HUD, magazine label and face mosaic have separate switches.",
             "14 - Bodycam Overlay", "00 - Enabled");
-        SensorNoiseStrength = BindRange(config, "14 - Bodycam Overlay", "Sensor Noise Strength", 0.25f, 0f, 1f,
+        SensorNoiseStrength = BindRange(config, "14 - Bodycam Overlay", "Sensor Noise Strength", 0.1f, 0f, 1f,
             "Amount of fine camera noise. 0 = off.");
         LensEffectsEnabled = BindSwitch(config, "14.1 - Bodycam Lens", "Enabled", true,
             "Enables bodycam distortion, edge vignette, colour separation, motion blur and fixed near-weapon depth of field. Night Vision keeps its own viewing mask.",
@@ -226,15 +233,15 @@ internal sealed class ModConfig
         FisheyeEffectEnabled = BindSwitch(config, "14.1 - Bodycam Lens", "Fisheye Effect", true,
             "Turns the wide-angle bodycam lens distortion on or off.",
             "14.1 - Bodycam Lens", "01 - Fisheye Effect");
-        FisheyeStrength = BindRange(config, "14.1 - Bodycam Lens", "Fisheye Strength", 24.22535f, 0f, 30f,
+        FisheyeStrength = BindRange(config, "14.1 - Bodycam Lens", "Fisheye Strength", 8.7f, 0f, 30f,
             "Strength of the barrel-shaped wide-angle curve near the screen edges. 0 = off. 30 = very strong bodycam distortion.");
-        FisheyeEdgeCrop = BindRange(config, "14.1 - Bodycam Lens", "Fisheye Edge Crop", 1.076385f, 1f, 1.25f,
-            "Slightly zooms the image to hide stretched outer edges.");
-        ChromaticAberrationStrength = BindRange(config, "14.1 - Bodycam Lens", "Chromatic Aberration", 0.2f, 0f, 1f,
+        var retiredCrop = config.Bind("14.1 - Bodycam Lens", "Fisheye Edge Crop", 1.076385f);
+        config.Remove(retiredCrop.Definition);
+        ChromaticAberrationStrength = BindRange(config, "14.1 - Bodycam Lens", "Chromatic Aberration", 0.15f, 0f, 1f,
             "Amount of color separation near the screen edges. 0 = off.");
         MotionBlurStrength = BindRange(config, "14.1 - Bodycam Lens", "Motion Blur", 0.1544601f, 0f, 1f,
             "Blur during fast camera movement. 0 = off.");
-        EdgeVignetteStrength = BindRange(config, "14.1 - Bodycam Lens", "Edge Vignette", 0.29f, 0f, 0.45f,
+        EdgeVignetteStrength = BindRange(config, "14.1 - Bodycam Lens", "Edge Vignette", 0.17f, 0f, 0.45f,
             "Adds a rounded black lens edge without darkening the image centre. 0 = off.");
         LensSmearStrength = BindRange(config, "14.3 - Lens Surface", "Milky Lens Smear Visibility", 0.1028169f, 0f, 1f,
             "Changes only the visibility of the permanent lens smears. 0% = invisible. 100% = fully visible. No blur or image distortion is added.",
@@ -242,29 +249,29 @@ internal sealed class ModConfig
         RecordingHudEnabled = BindSwitch(config, "14.4 - Recording HUD", "Enabled", true,
             "Shows the REC label, operator information, logo and disconnected screen. Magazine label, lens effects and face mosaic stay independent.",
             "14.4 - Recording HUD", "00 - Enabled");
-        OverlayScale = BindRange(config, "14 - Bodycam Overlay", "HUD Scale", 0.7230048f, 0.6f, 1.6f,
+        OverlayScale = BindRange(config, "14 - Bodycam Overlay", "HUD Scale", 0.71f, 0.6f, 1.6f,
             "Shared size of the recording HUD and magazine-check label. Their Enabled switches control visibility independently.",
             "14.4 - Recording HUD", "HUD Scale");
 
-        RecordingLabelOffsetX = BindRange(config, "14.4 - Recording HUD", "REC Offset X", 51f, -5f, 100f,
+        RecordingLabelOffsetX = BindRange(config, "14.4 - Recording HUD", "REC Offset X", 50f, -5f, 100f,
             "Moves the REC label sideways. 100 places it at the right edge.");
         RecordingLabelOffsetY = BindRange(config, "14.4 - Recording HUD", "REC Offset Y", 5f, -2f, 100f,
             "Moves the REC label vertically. 100 places it at the bottom edge.");
-        RecordingLabelScale = BindRange(config, "14.4 - Recording HUD", "REC Scale", 1f, 0.5f, 2f,
+        RecordingLabelScale = BindRange(config, "14.4 - Recording HUD", "REC Scale", 0.7746479f, 0.5f, 2f,
             "Changes the size of the REC label.");
-        RecordingTextOffsetX = BindRange(config, "14.4 - Recording HUD", "Info Text Offset X", -7f, -100f, 5f,
+        RecordingTextOffsetX = BindRange(config, "14.4 - Recording HUD", "Info Text Offset X", -8f, -100f, 5f,
             "Moves the recording text sideways. -100 places it at the left edge.");
-        RecordingTextOffsetY = BindRange(config, "14.4 - Recording HUD", "Info Text Offset Y", 1.7f, -2f, 90f,
+        RecordingTextOffsetY = BindRange(config, "14.4 - Recording HUD", "Info Text Offset Y", 1.4f, -2f, 90f,
             "Moves the recording text vertically. Positive = down.");
         RecordingTextScale = BindRange(config, "14.4 - Recording HUD", "Info Text Scale", 1f, 0.5f, 2f,
             "Changes the size of the recording information.");
-        SenzeLogoOffsetX = BindRange(config, "14.4 - Recording HUD", "Senze Logo Offset X", -5.061033f, -95f, 5f,
+        SenzeLogoOffsetX = BindRange(config, "14.4 - Recording HUD", "Senze Logo Offset X", -7f, -95f, 5f,
             "Moves the SENVEC symbol sideways. Negative values shift it left.",
             "14.4 - Recording HUD", "SENVEC Symbol X");
         SenzeLogoOffsetY = BindRange(config, "14.4 - Recording HUD", "Senze Logo Offset Y", 1.6f, -1f, 90f,
             "Moves the SENVEC symbol vertically. Positive values shift it down.",
             "14.4 - Recording HUD", "SENVEC Symbol Y");
-        SenzeLogoScale = BindRange(config, "14.4 - Recording HUD", "Senze Logo Scale", 1f, 0.5f, 2f,
+        SenzeLogoScale = BindRange(config, "14.4 - Recording HUD", "Senze Logo Scale", 1.16f, 0.5f, 2f,
             "Changes the displayed size of the SENVEC symbol.",
             "14.4 - Recording HUD", "SENVEC Symbol Size");
 
@@ -275,9 +282,9 @@ internal sealed class ModConfig
             "Moves the magazine label sideways. Positive = right. Negative = left.");
         MagazineCheckLabelOffsetY = BindRange(config, "14.6 - Magazine Check Label", "Offset Y", -139f, -300f, 300f,
             "Moves the magazine label vertically. Positive = down. Negative = up.");
-        MagazineCheckLabelScale = BindRange(config, "14.6 - Magazine Check Label", "Window Scale", 1.6f, 0.6f, 1.8f,
+        MagazineCheckLabelScale = BindRange(config, "14.6 - Magazine Check Label", "Window Scale", 1.8f, 0.6f, 1.8f,
             "Changes the size of the magazine-check window and its text.");
-        MagazineCheckBackgroundOpacity = BindRange(config, "14.6 - Magazine Check Label", "Background Opacity", 0.04863853f, 0f, 1f,
+        MagazineCheckBackgroundOpacity = BindRange(config, "14.6 - Magazine Check Label", "Background Opacity", 0.15f, 0f, 1f,
             "Changes how dark the magazine-check window is. 0 = transparent. 1 = solid.");
 
         FaceCensorEnabled = BindSwitch(config, "14.7 - Censorship", "Enabled", true,
@@ -304,7 +311,7 @@ internal sealed class ModConfig
         DamageEffectsEnabled = BindSwitch(config, "15 - Bodycam Damage Effects", "Enabled", true,
             "Shows up to two neutral faceshield-style impact marks on the bodycam lens after combat hits. Requires this overlay module to be enabled.",
             "14 - Bodycam Overlay", "Damage Marks Enabled");
-        LensDamageStrength = BindRange(config, "15 - Bodycam Damage Effects", "Lens Cracks Visibility", 0.1025821f, 0f, 1f,
+        LensDamageStrength = BindRange(config, "15 - Bodycam Damage Effects", "Lens Cracks Visibility", 0.05f, 0f, 1f,
             "Changes how visible the two persistent neutral impact marks are. 0 = off.",
             "14 - Bodycam Overlay", "Damage Marks Visibility");
     }

@@ -1,9 +1,14 @@
+using System;
 using UnityEngine;
 
 namespace SenzeBodycam;
 
-internal sealed class FaceMosaicCapture : MonoBehaviour
+public sealed class FaceMosaicCapture : MonoBehaviour
 {
+    public FaceMosaicCapture(IntPtr pointer) : base(pointer)
+    {
+    }
+
     private Camera _camera;
 
     private void OnPreRender()

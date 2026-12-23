@@ -1,55 +1,70 @@
 using BepInEx;
-using HarmonyLib;
+using BepInEx.Unity.IL2CPP;
+using Il2CppInterop.Runtime.Injection;
+using SPTushonka.Reflection.Patching;
+using SenzeBodycam.Patches;
 
 namespace SenzeBodycam;
 
 [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
-[BepInDependency("com.SPT.core", "4.1.6")]
+[BepInDependency("com.sptushonka.core", "5.0.0")]
 [BepInProcess("EscapeFromTarkov.exe")]
-public sealed class Plugin : BaseUnityPlugin
+public sealed class Plugin : BasePlugin
 {
     internal const string PluginGuid = "com.senze.bodycam";
     internal const string PluginName = "Senze - Bodycam";
-    internal const string PluginVersion = "1.2.21";
+    internal const string PluginVersion = "2.0.0";
 
-    private Harmony _harmony;
-    private ModConfig _settings;
-    private BodyCameraController _bodyCamera;
-    private BodycamOverlay _bodycamOverlay;
+    private ModulePatch[] _patches;
 
-    private void Awake()
+    public override void Load()
     {
-        _settings = new ModConfig(Config);
-        _bodyCamera = new BodyCameraController(_settings, Logger);
-        _bodycamOverlay = new BodycamOverlay(_settings, _bodyCamera);
+        var settings = new ModConfig(Config);
+        var bodyCamera = new BodyCameraController(settings, Log);
+        PatchContext.BodyCamera = bodyCamera;
+        PatchContext.BodycamOverlay = new BodycamOverlay(settings, bodyCamera, Log);
+        PatchContext.RenderEffects = new BodycamRenderEffects(settings, Config, Log);
 
-        PatchContext.BodyCamera = _bodyCamera;
-        PatchContext.BodycamOverlay = _bodycamOverlay;
+        ClassInjector.RegisterTypeInIl2Cpp<BodycamWeaponRenderHook>();
+        ClassInjector.RegisterTypeInIl2Cpp<FaceMosaicCapture>();
+        AddComponent<BodycamBehaviour>();
 
-        _harmony = new Harmony(PluginGuid);
-        _harmony.PatchAll(typeof(Plugin).Assembly);
+        _patches = new ModulePatch[]
+        {
+            new PlayerCameraLateUpdatePatch(),
+            new PlayerInteractionRayPatch(),
+            new PlayerInteractionCastPatch(),
+            new FirearmShotPatch(),
+            new PlayerApplyShotPatch(),
+            new PlayerLandingPatch(),
+            new GrenadeThrowDirectionPatch(),
+            new AmmoDetailsPatch()
+        };
 
-        Logger.LogInfo($"{PluginName} {PluginVersion} loaded for SPT 4.1.6.");
+        foreach (var patch in _patches)
+        {
+            patch.Enable();
+        }
+
+        Log.LogInfo($"{PluginName} {PluginVersion} loaded for SPT 5.0.0.");
     }
 
-    private void Update()
+    public override bool Unload()
     {
-        _bodyCamera?.UpdateInput();
-        _bodyCamera?.RefreshActiveView();
-        _bodycamOverlay?.RefreshLensState();
-    }
+        if (_patches != null)
+        {
+            foreach (var patch in _patches)
+            {
+                patch.Disable();
+            }
+        }
 
-    private void OnGUI()
-    {
-        _bodycamOverlay?.Draw();
-    }
-
-    private void OnDestroy()
-    {
-        PatchContext.BodyCamera = null;
+        PatchContext.RenderEffects?.Dispose();
+        PatchContext.RenderEffects = null;
+        PatchContext.BodycamOverlay?.Dispose();
+        PatchContext.BodyCamera?.Reset();
         PatchContext.BodycamOverlay = null;
-        _bodycamOverlay?.Dispose();
-        _bodyCamera?.Reset();
-        _harmony?.UnpatchSelf();
+        PatchContext.BodyCamera = null;
+        return true;
     }
 }

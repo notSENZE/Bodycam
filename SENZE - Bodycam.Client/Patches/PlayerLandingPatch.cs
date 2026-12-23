@@ -1,14 +1,18 @@
 using Comfort.Common;
 using EFT;
 using HarmonyLib;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace SenzeBodycam.Patches;
 
-[HarmonyPatch(typeof(Player), nameof(Player.LandingAdjustments))]
-internal static class PlayerLandingPatch
+
+internal sealed class PlayerLandingPatch : ModulePatch
 {
-    [HarmonyPostfix]
+    protected override MethodBase GetTargetMethod() => AccessTools.Method(typeof(Player), nameof(Player.LandingAdjustments));
+
+    [PatchPostfix]
     private static void Postfix(Player __instance, float __0)
     {
         var fallThreshold = Singleton<GlobalConfiguration>.Instance.Inertia.FallThreshold;

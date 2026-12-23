@@ -1,13 +1,17 @@
 using EFT;
 using HarmonyLib;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace SenzeBodycam.Patches;
 
-[HarmonyPatch(typeof(Player), nameof(Player.InteractionRay), MethodType.Getter)]
-internal static class PlayerInteractionRayPatch
+
+internal sealed class PlayerInteractionRayPatch : ModulePatch
 {
-    [HarmonyPostfix]
+    protected override MethodBase GetTargetMethod() => AccessTools.PropertyGetter(typeof(Player), nameof(Player.InteractionRay));
+
+    [PatchPostfix]
     [HarmonyPriority(Priority.Last)]
     private static void Postfix(Player __instance, ref Ray __result)
     {

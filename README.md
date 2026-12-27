@@ -6,8 +6,6 @@ If you experience any issues with my mods, please join my [Discord](https://disc
 
 
 # REQUIREMENTS & COMPATIBILITY
-**Bodycam version:** `2.0.1`
-
 **SPT version:** `~5.0.0`  
 **Dependencies:** none  
 **FIKA compatible:** unknown  

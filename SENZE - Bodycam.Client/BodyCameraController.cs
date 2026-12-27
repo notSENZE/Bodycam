@@ -39,9 +39,6 @@ internal sealed class BodyCameraController
     private Vector3 _movementPosition;
     private Vector3 _movementRotation;
     private Vector3 _detailedMovementRotation;
-    private bool _reportedDetailedMovement;
-    private bool _reportedShotRoll;
-    private bool _reportedImpact;
     private Vector3 _stabilizedMountOffset;
     private bool _hasStabilizedMountPosition;
     private bool _bodyPositionWasEnabled;
@@ -351,11 +348,6 @@ internal sealed class BodyCameraController
             _shotRotation.z += Random.Range(-0.45f, 0.45f)
                 * _settings.SecondaryShotReaction.Value;
             _shotRotation.z = Mathf.Clamp(_shotRotation.z, -3f, 3f);
-            if (!_reportedShotRoll)
-            {
-                _reportedShotRoll = true;
-                _logger.LogInfo($"Bodycam shot roll sample: {_shotRotation.z:F3} degrees.");
-            }
         }
         if (GetNativeAdsBlend(player.ProceduralWeaponAnimation) < 0.2f)
         {
@@ -533,11 +525,6 @@ internal sealed class BodyCameraController
             Random.Range(-0.7f, 0.7f) * amount,
             Random.Range(-1.2f, 1.2f) * amount);
         _impactRotation = Vector3.ClampMagnitude(_impactRotation, 5f);
-        if (!_reportedImpact)
-        {
-            _reportedImpact = true;
-            _logger.LogInfo($"Bodycam impact sample: {_impactRotation.magnitude:F3} degrees.");
-        }
     }
 
     internal bool TryGetInteractionRay(Player player, out Ray interactionRay)
@@ -606,9 +593,6 @@ internal sealed class BodyCameraController
         _movementPosition = Vector3.zero;
         _movementRotation = Vector3.zero;
         _detailedMovementRotation = Vector3.zero;
-        _reportedDetailedMovement = false;
-        _reportedShotRoll = false;
-        _reportedImpact = false;
         _stabilizedMountOffset = Vector3.zero;
         _hasStabilizedMountPosition = false;
         _inertiaPosition = Vector3.zero;
@@ -946,11 +930,6 @@ internal sealed class BodyCameraController
         _movementPosition = Vector3.Lerp(_movementPosition, targetPosition, smoothing);
         _movementRotation = Vector3.Lerp(_movementRotation, targetRotation, smoothing);
         _detailedMovementRotation = Vector3.Lerp(_detailedMovementRotation, detailedRotation, smoothing);
-        if (!_reportedDetailedMovement && speed > 1f && _detailedMovementRotation.sqrMagnitude > 0.0001f)
-        {
-            _reportedDetailedMovement = true;
-            _logger.LogInfo($"Bodycam detailed movement sample: pitch={_detailedMovementRotation.x:F3}, roll={_detailedMovementRotation.z:F3} degrees.");
-        }
     }
 
     private static float SignedPerlin(float seed, float time)

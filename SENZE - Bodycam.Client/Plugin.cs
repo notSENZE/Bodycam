@@ -7,13 +7,13 @@ using SenzeBodycam.Patches;
 namespace SenzeBodycam;
 
 [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
-[BepInDependency("com.sptushonka.core", "5.0.0")]
+[BepInDependency("com.sptushonka.core", "~5.0.0")]
 [BepInProcess("EscapeFromTarkov.exe")]
 public sealed class Plugin : BasePlugin
 {
     internal const string PluginGuid = "com.senze.bodycam";
     internal const string PluginName = "Senze - Bodycam";
-    internal const string PluginVersion = "2.0.0";
+    internal const string PluginVersion = "2.0.1";
 
     private ModulePatch[] _patches;
 
@@ -22,7 +22,7 @@ public sealed class Plugin : BasePlugin
         var settings = new ModConfig(Config);
         var bodyCamera = new BodyCameraController(settings, Log);
         PatchContext.BodyCamera = bodyCamera;
-        PatchContext.BodycamOverlay = new BodycamOverlay(settings, bodyCamera, Log);
+        PatchContext.BodycamOverlay = new BodycamOverlay(settings, bodyCamera);
         PatchContext.RenderEffects = new BodycamRenderEffects(settings, Config, Log);
 
         ClassInjector.RegisterTypeInIl2Cpp<BodycamWeaponRenderHook>();

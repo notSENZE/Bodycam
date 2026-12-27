@@ -3,8 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Comfort.Common;
-using BepInEx.Logging;
 using EFT;
 using EFT.Ballistics;
 using EFT.CameraControl;
@@ -25,20 +25,15 @@ internal sealed class BodycamOverlay
     private const float MinimumCensorshipScreenSize = 4f;
     private const float FaceForwardOffset = 0.085f;
 
-    private static readonly FieldInfo CorpsePlayerBodyField = typeof(Corpse).GetField(
-        "PlayerBody",
-        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-
     private static readonly Color HudColor = new Color(0.64f, 0.65f, 0.62f, 0.82f);
     private static readonly Color TextColor = new Color(0.78f, 0.79f, 0.76f, 0.91f);
     private static readonly Color ShadowColor = new Color(0.01f, 0.012f, 0.01f, 0.62f);
 
     private readonly ModConfig _settings;
     private readonly BodyCameraController _bodyCamera;
-    private readonly ManualLogSource _log;
     private readonly HashSet<ProjectileHitKey> _projectileHits = new HashSet<ProjectileHitKey>();
     private readonly Dictionary<string, FaceMosaic> _faceMosaics = new Dictionary<string, FaceMosaic>();
-    private readonly RaycastHit[] _faceOcclusionHits = new RaycastHit[24];
+    private readonly Il2CppStructArray<RaycastHit> _faceOcclusionHits = new Il2CppStructArray<RaycastHit>(24);
     private readonly LensDamageMark[] _nativeLensDamageMarks = new LensDamageMark[2];
     private readonly System.Random _hudRandom = new System.Random();
 
@@ -84,7 +79,6 @@ internal sealed class BodycamOverlay
     private Player _damageOwner;
     private Player _damageEventPlayer;
     private Player.DamageDelegate _damageEventHandler;
-    private bool _reportedCombatDamage;
     private Player _raidOwner;
     private bool _disconnected;
     private float _nextNoiseUpdate;
@@ -98,11 +92,10 @@ internal sealed class BodycamOverlay
     private float _interferenceBandHeight;
     private float _interferenceColorOffset;
 
-    internal BodycamOverlay(ModConfig settings, BodyCameraController bodyCamera, ManualLogSource log)
+    internal BodycamOverlay(ModConfig settings, BodyCameraController bodyCamera)
     {
         _settings = settings;
         _bodyCamera = bodyCamera;
-        _log = log;
     }
 
     internal bool TriggerElectricalInterference(float intensity, float duration)
@@ -284,12 +277,6 @@ internal sealed class BodycamOverlay
                 ? 1.5f
                 : Mathf.Clamp((damage + absorbed) / 55f, 0.3f, 1.5f);
             _bodyCamera.AddImpact(player, force);
-        }
-
-        if (!_reportedCombatDamage && _bodyCamera.ShouldDrawOverlay)
-        {
-            _reportedCombatDamage = true;
-            _log.LogInfo($"Bodycam non-projectile combat damage event: {type}.");
         }
 
         AddDamage();
@@ -555,7 +542,7 @@ internal sealed class BodycamOverlay
 
         foreach (var corpse in corpses)
         {
-            var playerBody = CorpsePlayerBodyField?.GetValue(corpse) as PlayerBody
+            var playerBody = corpse.PlayerBody
                 ?? corpse.GetComponentInChildren<PlayerBody>();
             var head = playerBody?.PlayerBones?.Head?.Original;
             if (head == null)
@@ -1741,7 +1728,6 @@ internal sealed class BodycamOverlay
 
     private void ResetNativeLensDamage()
     {
-        _reportedCombatDamage = false;
         _nativeLensHitCount = 0;
         Array.Clear(_nativeLensDamageMarks, 0, _nativeLensDamageMarks.Length);
     }

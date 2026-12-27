@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.1 — Fixes and quieter logs
+
+- Fixed the face mosaic visibility check to read the actual IL2CPP raycast results instead of an empty managed array.
+- Replaced the old field-reflection lookup for corpse bodies with direct access to the generated PlayerBody property.
+- Changed the client SPT dependency from an exact 5.0.0 match to the same ~5.0.0 range used by the server mod.
+- Removed movement, shot, combat-damage and renderer diagnostic output, including the counters and effect queries used only for those reports. Normal load/toggle messages and warnings remain.
+- Updated client, server and update-check version metadata to 2.0.1. Existing camera settings and controls are unchanged; Low-Light and Fisheye Edge Crop remain removed.
+
 ## 2.0.0 — SPT 5
 
 - Ported the client to .NET 10, BepInEx 6 and IL2CPP, and updated the server for SPT 5.0.0.

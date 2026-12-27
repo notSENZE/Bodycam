@@ -6,6 +6,8 @@ If you experience any issues with my mods, please join my [Discord](https://disc
 
 
 # REQUIREMENTS & COMPATIBILITY
+**Bodycam version:** `2.0.1`
+
 **SPT version:** `~5.0.0`  
 **Dependencies:** none  
 **FIKA compatible:** unknown  
@@ -31,9 +33,15 @@ For a more immersive experience, I recommend turning off Tarkov's original HUD c
 - Taking hits can leave up to two visible crack marks on the lens.
 - Minimal recording HUD with a REC indicator, operator name, raid date and time, and the SENVEC logo.
 - Optional face censorship for nearby characters, including corpses, with a choice between an eye bar and a full-face mosaic.
-- F9 cycles between normal view, Low-Light, and Night Vision. H toggles a soft, wide flashlight. Both shortcuts can be rebound in F12.
-- F10 toggles Bodycam. Individual modules can be switched on or off in the F12 menu.
+- F9 toggles Night Vision, with adjustable brightness in the mod settings. H toggles a soft, wide flashlight. Both shortcuts can be rebound in the mod settings.
+- F10 toggles Bodycam. Individual modules can be switched on or off in the mod settings (F1 by default in SPT 5).
 - Optional integration with SENZE Extreme Weather for brief camera interference during nearby or strong lightning.
+
+
+# RELEASE STATUS
+Bodycam 2.0.1 fixes the face mosaic visibility check and corpse-body access, corrects the SPT dependency version range, and removes development diagnostic output. Low-Light and Fisheye Edge Crop remain removed.
+
+See [CHANGELOG.md](CHANGELOG.md) for release changes and [PORTING_STATUS.md](PORTING_STATUS.md) for validation history and known limitations.
 
 
 # BUG REPORTS

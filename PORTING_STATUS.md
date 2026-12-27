@@ -1,4 +1,4 @@
-# SPT 5 port status — Bodycam 2.0.0
+# SPT 5 port status — Bodycam 2.0.1
 
 - Baseline: release 1.2.21, commit 149ae9477837c32aadfedd54d9660db40a1eff53.
 - Test target: SPT 5.0.0, EFT 1.3.5.1.48982, Unity 6000.5.7f1.
@@ -7,11 +7,17 @@
 
 ## Release validation
 
+Public 2.0.1 adds the three Doctor fixes (IL2CPP raycast output array, direct Corpse.PlayerBody access and the ~5.0.0 client dependency range) and removes development diagnostic output. The user tested these changes on 2026-12-27 before the final version metadata update. The latest client session, 15:51–16:15, and server log contained no Bodycam errors or warnings; the removed diagnostic messages were absent and all eight patches loaded. This does not independently establish visual correctness of face censorship. The final 2.0.1 metadata update has not received a separate raid test.
+
+### Public 2.0.0 baseline
+
 The confirmed 2.0.15 development build is the source baseline for the public 2.0.0 release. The final raid log recorded all three lens/grain effects active, NVG grain increasing from 0.055 to 0.955, and no Bodycam errors or warnings. The version metadata was reset for the first public SPT 5 release. The untested 2.0.16 Hideout grain change is retained separately and is excluded from this release.
 
 Known limitations: Filmic Noise can remain inactive in the Hideout. Optional mod compatibility and additional combat damage types require further testing.
 
 ## Development validation history
+
+The 2.0.x numbers below describe development builds before the public version reset; they are not the public release sequence.
 
 - Client and server compile on .NET 10. Run SPT IL2CPP Doctor against the built client for native patch checks.
 - RenderStackPlayerVolume and its volume property APIs exist in the generated metadata. Registration and visual effect ranges are not established by that metadata alone. The values in BodycamRenderEffects are initial tuning values; verify actual appearance and restoration during the first raid.

@@ -28,8 +28,6 @@ internal sealed class BodycamRenderEffects
     private RenderStackVolumeSystem _system;
     private bool _dirty = true;
     private bool _wasAiming;
-    private int _reportFrame = -1;
-    private int _reportsRemaining = 12;
 
     private RenderStack _observedStack;
     private StackProfile _observedProfile;
@@ -90,7 +88,6 @@ internal sealed class BodycamRenderEffects
             _camera = bodyCamera.OverlayCamera;
             _system = system;
             _lensRenderer = renderer;
-            _reportsRemaining = 12;
             CaptureNativeProfiles(stack);
             AttachFisheye(renderer);
             AttachChromaticAberration(renderer);
@@ -101,18 +98,12 @@ internal sealed class BodycamRenderEffects
         var aiming = bodyCamera.OverlayPlayer?.ProceduralWeaponAnimation?.IsAiming == true;
         if (!_dirty && aiming == _wasAiming)
         {
-            if (_reportFrame >= 0 && Time.frameCount >= _reportFrame)
-            {
-                _reportFrame = -1;
-                ReportEffects(stack);
-            }
             return;
         }
 
         _dirty = false;
         _wasAiming = aiming;
         Apply(aiming);
-        _reportFrame = Time.frameCount + 3;
     }
 
     internal void RefreshNativeProfiles()
@@ -264,7 +255,6 @@ internal sealed class BodycamRenderEffects
             cameras.Add(mainCamera);
             profile._cameraPurpose = new CameraPurpose(cameras);
         }
-        _log.LogInfo($"Bodycam owns native effect profile: {profileName}.");
     }
 
     private void AttachFisheye(CameraRenderer renderer)
@@ -288,7 +278,6 @@ internal sealed class BodycamRenderEffects
         _originalFisheye.Enabled = false;
         _fisheye.VolumeValue.Baseline = _originalFisheye;
         renderer.AddImageEffect(effect);
-        _log.LogInfo("Bodycam registered the native fisheye effect on the first-person renderer.");
     }
 
     private void AttachChromaticAberration(CameraRenderer renderer)
@@ -312,7 +301,6 @@ internal sealed class BodycamRenderEffects
         _originalChromatic.Enabled = false;
         _chromatic.VolumeValue.Baseline = _originalChromatic;
         renderer.AddImageEffect(effect);
-        _log.LogInfo("Bodycam registered the native chromatic aberration effect on the first-person renderer.");
     }
 
     private void AttachGrain(CameraRenderer renderer)
@@ -334,7 +322,6 @@ internal sealed class BodycamRenderEffects
         baseline.Enabled = false;
         grain.VolumeValue.Baseline = baseline;
         renderer.AddImageEffect(effect);
-        _log.LogInfo("Bodycam registered the native filmic noise effect on the first-person renderer.");
     }
 
     private void CreateVolume()
@@ -368,7 +355,6 @@ internal sealed class BodycamRenderEffects
         }
         _system.InvalidateProperties();
         _system.InvalidateValues();
-        _log.LogInfo($"Bodycam RenderStack player volume attached: registered={_system._playerVolumes.Contains(_volume)}.");
         _dirty = true;
     }
 
@@ -450,42 +436,6 @@ internal sealed class BodycamRenderEffects
         _system.InvalidateValues();
     }
 
-    private void ReportEffects(RenderStack stack)
-    {
-        if (_reportsRemaining-- <= 0)
-        {
-            return;
-        }
-
-        _log.LogInfo($"Bodycam effect settings: fisheye={_settings.FisheyeEffectEnabled.Value}, "
-            + $"intensity={_settings.FisheyeStrength.Value / 30f:F3}, vignette={_vignette.Enabled.Value}/{_vignette.Enabled.Override}, "
-            + $"night={_settings.NightVisionEnabled.Value}, nvgBrightness={_settings.NightVisionBrightness.Value:F2}, weight={_volume.Weight:F2}.");
-
-        foreach (var renderer in stack.Renderers)
-        {
-            var fisheye = renderer.GetImageEffect(typeof(Fisheye))?.TryCast<Fisheye>();
-            var vignette = renderer.GetImageEffect(typeof(Vignette))?.TryCast<Vignette>();
-            var chromatic = renderer.GetImageEffect(typeof(StackChromaticAberration))?.TryCast<StackChromaticAberration>();
-            var grain = renderer.GetImageEffect(typeof(FilmicNoise))?.TryCast<FilmicNoise>();
-            var color = renderer.GetImageEffect(typeof(ColorCorrection))?.TryCast<ColorCorrection>();
-            var motion = renderer.GetImageEffect(typeof(MotionBlur))?.TryCast<MotionBlur>();
-            var depth = renderer.GetImageEffect(typeof(DepthOfField))?.TryCast<DepthOfField>();
-            var f = fisheye == null ? "missing" : $"{fisheye.IsEnabled}/{fisheye.VolumeValue._current.Intensity:F3}";
-            var v = vignette == null ? "missing" : $"{vignette.IsEnabled}/{vignette.VolumeValue._current.Intensity:F3}/{vignette.VolumeValue._current.InnerRadius:F3}/{vignette.VolumeValue._current.OuterRadius:F3}";
-            var c = chromatic == null ? "missing" : $"{chromatic.IsEnabled}/{chromatic.VolumeValue._current.Shift:F3}";
-            var g = grain == null ? "missing" : $"{grain.IsEnabled}/{grain.VolumeValue._current.Intensity:F3}";
-            var grade = color == null || color.VolumeValue._current == null ? "missing" : $"{color.IsEnabled}/{color.VolumeValue._current.Enabled}/{color.VolumeValue._current.Mode}/{color.VolumeValue._current.Brightness:F3}/{color.VolumeValue._current.Contrast:F3}/{color.VolumeValue._current.Gamma:F3}/{color.VolumeValue._current.Saturation:F3}";
-            if (color != null && color.VolumeValue._current != null && color.IsEnabled)
-            {
-                var gain = ColorCorrectionMath.ToGain(color.VolumeValue._current.Gain);
-                grade += $"/gain={gain.x:F3}/{gain.y:F3}/{gain.z:F3}";
-            }
-            var blur = motion == null ? "missing" : $"{motion.IsEnabled}/{motion.VolumeValue._current.Amount:F3}";
-            var dof = depth == null ? "missing" : $"{depth.IsEnabled}/{depth.VolumeValue._current.FocusDistance:F3}/{depth.VolumeValue._current.MaxBlur:F3}";
-            _log.LogInfo($"Bodycam renderer {renderer.CameraType}: fisheye={f}, vignette={v}, chromatic={c}, grain={g}, color={grade}, motionBlur={blur}, depth={dof}, effectCount={renderer._imageEffects._imageEffects.Count}.");
-        }
-    }
-
     private static void Set<T>(VolumeParameter<T> parameter, T value, bool enabled)
     {
         parameter.Value = value;
@@ -530,7 +480,6 @@ internal sealed class BodycamRenderEffects
         _camera = null;
         _system = null;
         _dirty = true;
-        _reportFrame = -1;
     }
 
     internal void Dispose()

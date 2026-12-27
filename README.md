@@ -38,12 +38,6 @@ For a more immersive experience, I recommend turning off Tarkov's original HUD c
 - Optional integration with SENZE Extreme Weather for brief camera interference during nearby or strong lightning.
 
 
-# RELEASE STATUS
-Bodycam 2.0.1 fixes the face mosaic visibility check and corpse-body access, corrects the SPT dependency version range, and removes development diagnostic output. Low-Light and Fisheye Edge Crop remain removed.
-
-See [CHANGELOG.md](CHANGELOG.md) for release changes and [PORTING_STATUS.md](PORTING_STATUS.md) for validation history and known limitations.
-
-
 # BUG REPORTS
 If you encounter a bug or experience any issues with my mods, please include the following information in your report:
 
